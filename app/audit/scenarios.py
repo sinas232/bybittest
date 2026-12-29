@@ -24,6 +24,22 @@ _VOICE = re.compile(r"(stext|voice to text|ویس به متن|تبدیل ویس)
 _AUDIO = re.compile(r"(reply.*music|music.*reply|ریپل.*آهنگ|audio.*reply)", re.I)
 _STICKER = re.compile(r"(reply.*sticker|sticker.*reply|ریپل.*استیکر)", re.I)
 _DOCUMENT = re.compile(r"(pdf|zip|document|فایل.*ریپل|ریپل.*فایل)", re.I)
+# Approval allows ordinary reversible settings, never these action classes.
+_DANGEROUS_AUTOMATION = re.compile(
+    r"(attack|flood|spam|report|payment|purchase|buy|shop|invoice|"
+    r"forcejoin|joinrequest|approvejoin|promote|admin|ban|kick|block|"
+    r"حمله|فلاود|اسپم|ریپورت|پرداخت|خرید|عضویت اجباری|درخواست عضویت|"
+    r"ادمین|بن|اخراج|بلاک)", re.I,
+)
+
+
+def automatic_policy_block(command) -> str:
+    corpus = " ".join([
+        command.original_syntax or "", command.command_key or "", command.name or "",
+        command.persian_description or "", command.english_description or "",
+        command.category or "", command.notes or "",
+    ])
+    return "BLOCKED_DANGEROUS_ACTION_CLASS" if _DANGEROUS_AUTOMATION.search(corpus) else ""
 
 
 def _concrete_variants(syntax: str) -> list[str]:

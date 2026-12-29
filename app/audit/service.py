@@ -558,7 +558,7 @@ class AuditService:
         syntaxes needing real arguments are retained as policy/argument skips,
         so the final report still accounts for the whole catalogue.
         """
-        from app.audit.scenarios import FixtureManager, plan_command
+        from app.audit.scenarios import FixtureManager, automatic_policy_block, plan_command
 
         with get_session() as db:
             commands = list(db.execute(select(Commands).order_by(Commands.id)).scalars())
@@ -574,12 +574,12 @@ class AuditService:
         seen_scenarios: set[tuple[str, str]] = set()
         for cmd in commands:
             safety = (cmd.safety_class or "UNKNOWN").upper()
-            policy_reason = ""
+            policy_reason = automatic_policy_block(cmd)
             if safety in {"DESTRUCTIVE", "SPAM", "UNSUPPORTED"}:
                 policy_reason = f"BLOCKED_{safety}"
-            elif safety == "REQUIRES_APPROVAL" and not approve_state_changing:
+            elif not policy_reason and safety == "REQUIRES_APPROVAL" and not approve_state_changing:
                 policy_reason = "REQUIRES_EXPLICIT_APPROVAL"
-            elif safety == "UNKNOWN" and not include_unknown:
+            elif not policy_reason and safety == "UNKNOWN" and not include_unknown:
                 policy_reason = "UNKNOWN_NOT_APPROVED"
             scenarios = plan_command(cmd) if not policy_reason else []
             if policy_reason:
