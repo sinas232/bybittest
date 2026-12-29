@@ -51,14 +51,24 @@ class Settings(BaseSettings):
 
     # Live audit observation (conservative defaults to avoid Telegram flood limits)
     audit_observe_seconds: float = 8.0
-    audit_poll_interval: float = 1.0
+    audit_poll_interval: float = 0.25
     audit_command_delay: float = 3.0
+    catalogue_observe_seconds: float = 1.5
+    catalogue_poll_interval: float = 0.10
+    catalogue_command_delay: float = 0.25
     # Menu callbacks are interactive and normally update within milliseconds.
     # Separate fast timings avoid waiting the full command observation window.
     menu_poll_interval: float = 0.05
     menu_action_timeout: float = 0.40
     menu_action_delay: float = 0.03
     menu_root_timeout: float = 5.0
+    # Optional operator-provided fixtures for reply-based commands.
+    audit_fixture_photo: str = ""
+    audit_fixture_video: str = ""
+    audit_fixture_audio: str = ""
+    audit_fixture_voice: str = ""
+    audit_fixture_document: str = ""
+    audit_fixture_sticker: str = ""
 
     # Optional internal API
     api_enabled: bool = False

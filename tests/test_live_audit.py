@@ -57,6 +57,24 @@ class FakeAccount:
         pass
 
 
+def test_peer_resolution_is_cached_to_avoid_flood_wait(isolated_db):
+    class Client:
+        def __init__(self):
+            self.calls = 0
+
+        async def get_entity(self, ref):
+            self.calls += 1
+            return SimpleNamespace(id=int(ref), title="lab")
+
+    account = SimpleNamespace(client=Client())
+    service = AuditService(account)
+    service.client = account.client
+    first = asyncio.run(service.resolve_peer("123"))
+    second = asyncio.run(service.resolve_peer("123"))
+    assert first is second
+    assert account.client.calls == 1
+
+
 def test_target_rejects_read_only_documentation_channel(isolated_db):
     service = AuditService(FakeAccount())
     service.client = service.account.client

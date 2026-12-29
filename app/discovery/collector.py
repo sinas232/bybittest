@@ -54,7 +54,7 @@ def seed_database(db=None) -> DiscoveryReport:
             # unique key: the verbatim syntax (distinct documented commands
             # are kept distinct even when names differ only by case)
             key = entry.syntax.strip()
-            cmd = crud.upsert_command(
+            crud.upsert_command(
                 db, bot.id, key,
                 name=entry.name,
                 original_syntax=entry.syntax,
@@ -69,11 +69,54 @@ def seed_database(db=None) -> DiscoveryReport:
                 source_post_id=entry.source_post_id,
             )
             stored += 1
+
+        # The historical channel reconstruction contains the complete 359-row
+        # command inventory. Seed it as documentation metadata (never execute
+        # local handlers) so the live account can audit far more than the
+        # compact 66-row guide subset.
+        from app.selfbot.commands import SAFE_COMMANDS, GATED_COMMANDS, EXCLUDED_COMMANDS
+        from app.database.base import Commands
+        from sqlalchemy import select
+        existing = list(db.execute(select(Commands).where(Commands.bot_id == bot.id)).scalars())
+        by_syntax = {(c.original_syntax or "").strip().casefold(): c for c in existing}
+        full = list(SAFE_COMMANDS) + list(GATED_COMMANDS) + list(EXCLUDED_COMMANDS)
+        for spec in full:
+            syntax = (spec.syntax or (spec.triggers[0] if spec.triggers else spec.id)).strip()
+            safety = {
+                "SAFE": "SAFE", "GATED": "REQUIRES_APPROVAL", "EXCLUDED": "UNSUPPORTED",
+            }.get(spec.safety, "UNKNOWN")
+            arguments = ([{
+                "name": "context_or_value", "required": True,
+                "description": "مقدار یا reply طبق راهنمای دستور",
+            }] if spec.takes_args else [])
+            fields = dict(
+                name=spec.name or spec.id,
+                original_syntax=syntax,
+                persian_description=spec.description or spec.persian_name,
+                english_description=spec.name,
+                arguments_json=__import__("json").dumps(arguments, ensure_ascii=False),
+                category=spec.category or "Other",
+                safety_class=safety,
+                test_status="DOCUMENTED",
+                expected_behavior=spec.description,
+                evidence="@AroxSelf historical command inventory",
+                notes=spec.notes or "",
+            )
+            matched = by_syntax.get(syntax.casefold())
+            if matched:
+                for field, value in fields.items():
+                    if value not in (None, "", "[]"):
+                        setattr(matched, field, value)
+                db.commit()
+            else:
+                crud.upsert_command(db, bot.id, f"arox:{spec.id}", **fields)
+                stored += 1
+        total_documented = len(catalogue_entries()) + len(full)
         return DiscoveryReport(
             bot_username="AroxSelfBot",
-            source="public-channel-documentation",
-            commands_found=len(catalogue_entries()),
-            commands_stored=stored,
+            source="public-channel-documentation+historical-inventory",
+            commands_found=total_documented,
+            commands_stored=len(crud.list_commands(db, bot.id)),
             notes=[
                 "All commands are DOCUMENTED, not TESTED.",
                 "Live verification requires an authorized account.",

@@ -47,9 +47,9 @@ def test_catalogue_documented_not_tested():
 def test_seed_database_marks_documented(isolated_db):
     from app.discovery.collector import seed_database
     report = seed_database(isolated_db)
-    assert report.commands_stored >= 50
+    assert report.commands_stored >= 359
     cmds = crud.list_commands(isolated_db)
-    assert len(cmds) >= 50
+    assert len(cmds) >= 359
     assert all(c.test_status == "DOCUMENTED" for c in cmds)
     assert all(c.safety_class for c in cmds)
 

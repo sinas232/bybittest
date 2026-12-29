@@ -124,7 +124,9 @@ python -m app.cli full-audit \
 python -m app.cli audit-catalogue --include-unknown --approve-state-changing
 ```
 
-این دو switch تأیید صریح می‌کنند که حساب، دستورات `UNKNOWN` و `REQUIRES_APPROVAL` قابل اجرای بدون آرگومان را نیز بفرستد. برای هر ردیف یک `AuditProbe` ساخته می‌شود؛ موارد مخرب/اسپم با دلیل `BLOCKED_*` و موارد نیازمند مقدار واقعی با `NEEDS_ARGUMENTS_OR_CONCRETE_SYNTAX` مستند می‌شوند و ارسال نمی‌شوند. بنابراین جمع نهایی دقیقاً با تعداد کل کاتالوگ تطبیق دارد و هیچ موردی بی‌وضعیت نمی‌ماند.
+این دو switch تأیید صریح می‌کنند که حساب، دستورات `UNKNOWN` و `REQUIRES_APPROVAL` را نیز بفرستد. Seed علاوه بر راهنمای فشرده، inventory تاریخی ۳۵۹ فرمان را وارد می‌کند (پس از merge با موارد مستقل راهنما، دیتابیس فعلی ۳۷۸ ردیف مستند دارد). Scenario planner placeholderهایی مانند range/query/text/NUM/emoji و On-Off را به نمونه‌های قطعی تبدیل می‌کند. دستورهای reply-based به‌صورت خودکار روی fixture مناسب اجرا می‌شوند: متن، عکس OCR، voice/audio، PDF/document و رسانه واقعی اخیر گروه. برای Video و Sticker اگر نمونه اخیر گروه وجود نداشته باشد مسیرهای `AUDIT_FIXTURE_VIDEO` و `AUDIT_FIXTURE_STICKER` در `.env` قابل تعیین‌اند. برای هر سناریو یک `AuditProbe` ساخته می‌شود؛ موارد مخرب/اسپم با دلیل `BLOCKED_*` و fixtureهای واقعاً ناموجود با `MISSING_*_FIXTURE` مستند می‌شوند.
+
+Entity گروه خصوصی در طول کل audit cache می‌شود؛ بنابراین `CheckChatInviteRequest` برای هر دستور تکرار نمی‌شود. اگر Telegram از اجرای قبلی FloodWait فعال داشته باشد، برنامه مدت اعلام‌شده را رعایت و سپس خودکار retry می‌کند، نه اینکه کل audit را crash کند.
 
 برای دستور آرگومان‌دار، دستور کامل را خودتان با `/run` یا `probe` بنویسید. دستورهای تغییردهنده در منوی تست نیازمند تأیید همان دستور هستند. `DESTRUCTIVE/SPAM/UNSUPPORTED` در موتور batch اجرا نمی‌شوند.
 

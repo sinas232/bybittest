@@ -108,6 +108,10 @@ class AuditService:
         self.settings = get_settings()
         self.account = account_client
         self.client = getattr(account_client, "client", None)
+        # Invite links are expensive to resolve and Telegram rate-limits
+        # CheckChatInviteRequest aggressively. Cache entities for the lifetime
+        # of a complete audit so hundreds of probes perform one lookup.
+        self._peer_cache: dict[str, object] = {}
 
     async def connect(self) -> None:
         if self.account is None:
@@ -170,20 +174,41 @@ class AuditService:
         ref = (peer_ref or "").strip()
         if not ref:
             raise ValueError("لینک یا شناسه گروه خالی است")
+        if ref in self._peer_cache:
+            return self._peer_cache[ref]
+
+        async def flood_safe(call):
+            try:
+                return await call()
+            except Exception as exc:
+                if type(exc).__name__ != "FloodWaitError":
+                    raise
+                seconds = int(getattr(exc, "seconds", 0) or 0)
+                logger.warning("Telegram FloodWait: honoring %s seconds", seconds)
+                await asyncio.sleep(seconds + 1)
+                return await call()
+
         if re.fullmatch(r"-?\d+", ref):
-            return await self.client.get_entity(int(ref))
+            peer = await flood_safe(lambda: self.client.get_entity(int(ref)))
+            self._peer_cache[ref] = peer
+            return peer
         invite = _INVITE_RE.search(ref)
         if invite:
             from telethon.tl.functions.messages import CheckChatInviteRequest
-            result = await self.client(CheckChatInviteRequest(invite.group(1)))
+            result = await flood_safe(
+                lambda: self.client(CheckChatInviteRequest(invite.group(1)))
+            )
             chat = getattr(result, "chat", None)
             if chat is None:
                 raise RuntimeError("حساب هنوز عضو این گروه خصوصی نیست؛ ابتدا با Telegram وارد گروه شوید")
+            self._peer_cache[ref] = chat
             return chat
         clean = ref
         if "t.me/" in clean:
             clean = clean.rstrip("/").rsplit("/", 1)[-1]
-        return await self.client.get_entity(clean)
+        peer = await flood_safe(lambda: self.client.get_entity(clean))
+        self._peer_cache[ref] = peer
+        return peer
 
     async def set_target(self, peer_ref: str, created_by: int | None = None) -> TargetInfo:
         """Save a writable group as the command laboratory.
@@ -343,7 +368,10 @@ class AuditService:
 
     async def probe(self, command_text: str, *, run_id: int | None = None,
                     command_id: int | None = None, safety_class: str = "UNKNOWN",
-                    requested_by: int | None = None, observe_seconds: float | None = None) -> ProbeResult:
+                    requested_by: int | None = None, observe_seconds: float | None = None,
+                    reply_to_message=None, scenario: dict | None = None,
+                    poll_interval: float | None = None,
+                    fast_observation: bool = False) -> ProbeResult:
         """Send exactly one command and record all observable output."""
         if not self.client:
             await self.connect()
@@ -353,6 +381,7 @@ class AuditService:
         peer = await self.resolve_peer(target.peer_ref)
         observe = float(observe_seconds or self.settings.audit_observe_seconds)
         observe = max(0.1, min(observe, 120.0))
+        poll = max(0.05, float(poll_interval or self.settings.audit_poll_interval))
 
         with get_session() as db:
             if run_id is None:
@@ -384,16 +413,27 @@ class AuditService:
                 crud.add_event(db, session.id, "PROBE_SENT", {
                     "probe_id": probe_id, "command": command_text,
                     "safety_class": safety_class,
+                    "reply_to_message_id": getattr(reply_to_message, "id", None),
+                    "scenario": scenario or {},
                 })
 
-            sent = await self.client.send_message(peer, command_text)
+            send_kwargs = {}
+            if reply_to_message is not None:
+                send_kwargs["reply_to"] = int(reply_to_message.id)
+            sent = await self.client.send_message(peer, command_text, **send_kwargs)
             sent_id = int(sent.id)
             deadline = time.monotonic() + observe
+            response_seen = False
+            poll_count = 0
             while time.monotonic() < deadline:
+                poll_count += 1
                 current = await self.client.get_messages(peer, ids=sent_id)
                 candidates = [current] if current else []
-                recent = await self.client.get_messages(peer, limit=20, min_id=max(0, sent_id - 1))
-                candidates.extend(list(recent or []))
+                # Most selfbots edit the outgoing command. Check extra messages
+                # periodically instead of doubling RPC traffic every 100 ms.
+                if poll_count % 3 == 0:
+                    recent = await self.client.get_messages(peer, limit=20, min_id=max(0, sent_id - 1))
+                    candidates.extend(list(recent or []))
                 for message in candidates:
                     if not message:
                         continue
@@ -411,9 +451,21 @@ class AuditService:
                     snap["observed_at"] = datetime.now(timezone.utc).isoformat()
                     await self.enrich_media(message, snap, f"probe-{probe_id}")
                     snapshots.append(snap)
+                    visibly_changed = (
+                        mid != sent_id
+                        or snap.get("text", "") != command_text
+                        or bool((snap.get("keyboard") or {}).get("buttons_total"))
+                        or bool(snap.get("media"))
+                        or bool(snap.get("edited_at"))
+                    )
+                    if visibly_changed and fast_observation and not response_seen:
+                        response_seen = True
+                        # Keep a short settling window for a follow-up edit or
+                        # media message, then move to the next catalogue item.
+                        deadline = min(deadline, time.monotonic() + 0.35)
                     with get_session() as db:
                         archive_message(db, session_id, "account", snap)
-                await asyncio.sleep(self.settings.audit_poll_interval)
+                await asyncio.sleep(poll)
 
             sent_states = [s for s in snapshots if int(s.get("message_id") or 0) == sent_id]
             baseline_fp = _fingerprint(sent_states[0]) if sent_states else ""
@@ -432,7 +484,12 @@ class AuditService:
                 row.sent_message_id = sent_id
                 row.latency_ms = latency
                 row.response_text = response
-                row.snapshots_json = _json(snapshots)
+                evidence_snapshots = ([{
+                    "observation_type": "probe_scenario",
+                    "scenario": scenario or {},
+                    "reply_to_message_id": getattr(reply_to_message, "id", None),
+                }] if scenario or reply_to_message is not None else []) + snapshots
+                row.snapshots_json = _json(evidence_snapshots)
                 row.finished_at = _utcnow()
                 if command_id:
                     cmd = db.get(Commands, command_id)
@@ -501,17 +558,51 @@ class AuditService:
         syntaxes needing real arguments are retained as policy/argument skips,
         so the final report still accounts for the whole catalogue.
         """
+        from app.audit.scenarios import FixtureManager, plan_command
+
         with get_session() as db:
             commands = list(db.execute(select(Commands).order_by(Commands.id)).scalars())
             target = self.active_target(db)
             if not target:
                 raise RuntimeError("گروه آزمایش تعیین نشده است")
+
+        # Resolve the private invite exactly once. Reusing this entity prevents
+        # CheckChatInviteRequest FloodWait during hundreds of probes.
+        peer = await self.resolve_peer(target.peer_ref)
+        fixtures = FixtureManager(self, peer, f"catalogue-{int(time.time())}")
+        entries = []
+        seen_scenarios: set[tuple[str, str]] = set()
+        for cmd in commands:
+            safety = (cmd.safety_class or "UNKNOWN").upper()
+            policy_reason = ""
+            if safety in {"DESTRUCTIVE", "SPAM", "UNSUPPORTED"}:
+                policy_reason = f"BLOCKED_{safety}"
+            elif safety == "REQUIRES_APPROVAL" and not approve_state_changing:
+                policy_reason = "REQUIRES_EXPLICIT_APPROVAL"
+            elif safety == "UNKNOWN" and not include_unknown:
+                policy_reason = "UNKNOWN_NOT_APPROVED"
+            scenarios = plan_command(cmd) if not policy_reason else []
+            if policy_reason:
+                entries.append((cmd, None, policy_reason))
+            elif not scenarios:
+                entries.append((cmd, None, "NEEDS_REAL_ARGUMENT_OR_FIXTURE"))
+            else:
+                for scenario in scenarios:
+                    identity = (scenario.command_text.casefold(), scenario.reply_kind)
+                    if identity in seen_scenarios:
+                        entries.append((cmd, scenario, "DUPLICATE_SCENARIO"))
+                    else:
+                        seen_scenarios.add(identity)
+                        entries.append((cmd, scenario, ""))
+
+        with get_session() as db:
             run = AuditRun(
                 run_type="catalogue_audit", status="RUNNING", target_id=target.id,
-                requested_by=requested_by, total_items=len(commands), started_at=_utcnow(),
+                requested_by=requested_by, total_items=len(entries), started_at=_utcnow(),
                 options_json=_json({
                     "approve_state_changing": approve_state_changing,
                     "include_unknown": include_unknown,
+                    "context_aware": True,
                 }),
             )
             db.add(run)
@@ -520,38 +611,47 @@ class AuditService:
 
         observed = failed = skipped = 0
         try:
-            for index, cmd in enumerate(commands, 1):
+            for index, (cmd, scenario, reason) in enumerate(entries, 1):
                 safety = (cmd.safety_class or "UNKNOWN").upper()
-                text = command_text_for(cmd)
-                reason = ""
-                if safety in {"DESTRUCTIVE", "SPAM", "UNSUPPORTED"}:
-                    reason = f"BLOCKED_{safety}"
-                elif safety == "REQUIRES_APPROVAL" and not approve_state_changing:
-                    reason = "REQUIRES_EXPLICIT_APPROVAL"
-                elif safety == "UNKNOWN" and not include_unknown:
-                    reason = "UNKNOWN_NOT_APPROVED"
-                elif not text:
-                    reason = "NEEDS_ARGUMENTS_OR_CONCRETE_SYNTAX"
+                reply_message = None
+                if not reason and scenario.reply_kind:
+                    reply_message = await fixtures.get(scenario.reply_kind)
+                    if reply_message is None:
+                        reason = f"MISSING_{scenario.reply_kind.upper()}_FIXTURE"
 
+                command_text = scenario.command_text if scenario else (cmd.original_syntax or cmd.command_key)
+                scenario_payload = ({
+                    "description": scenario.description,
+                    "reply_kind": scenario.reply_kind,
+                    "command_text": scenario.command_text,
+                } if scenario else {})
                 if reason:
                     skipped += 1
                     with get_session() as db:
                         row = AuditProbe(
                             run_id=run_id, command_id=cmd.id,
-                            command_text=cmd.original_syntax or cmd.command_key,
+                            command_text=command_text,
                             safety_class=safety, status=reason,
-                            error_info="Not sent by catalogue policy",
+                            error_info="Not sent: scenario/policy requirement",
                             started_at=_utcnow(), finished_at=_utcnow(),
-                            snapshots_json="[]",
+                            snapshots_json=_json([{
+                                "observation_type": "probe_scenario",
+                                "scenario": scenario_payload,
+                                "skip_reason": reason,
+                            }]),
                         )
                         db.add(row)
                         cmd.test_status = reason
                         db.commit()
-                    result = ProbeResult(0, cmd.original_syntax or cmd.command_key, reason)
+                    result = ProbeResult(0, command_text, reason)
                 else:
                     result = await self.probe(
-                        text, run_id=run_id, command_id=cmd.id,
+                        command_text, run_id=run_id, command_id=cmd.id,
                         safety_class=safety, requested_by=requested_by,
+                        reply_to_message=reply_message, scenario=scenario_payload,
+                        observe_seconds=self.settings.catalogue_observe_seconds,
+                        poll_interval=self.settings.catalogue_poll_interval,
+                        fast_observation=True,
                     )
                     if result.status == "OBSERVED":
                         observed += 1
@@ -566,16 +666,17 @@ class AuditService:
                     run.skipped_items = skipped
                     db.commit()
                 if progress:
-                    await progress(index, len(commands), result)
+                    await progress(index, len(entries), result)
                 if not reason:
-                    await asyncio.sleep(self.settings.audit_command_delay)
+                    await asyncio.sleep(self.settings.catalogue_command_delay)
 
             with get_session() as db:
                 run = db.get(AuditRun, run_id)
                 run.status = "COMPLETED"
                 run.summary_json = _json({
-                    "catalogue_total": len(commands), "observed": observed,
-                    "no_response_or_failed": failed, "skipped_with_reason": skipped,
+                    "catalogue_rows": len(commands), "scenarios": len(entries),
+                    "observed": observed, "no_response_or_failed": failed,
+                    "skipped_with_reason": skipped,
                 })
                 run.finished_at = _utcnow()
                 db.commit()

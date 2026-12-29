@@ -28,7 +28,11 @@ def test_catalogue_audit_accounts_for_every_command(isolated_db):
     isolated_db.add(AuditTarget(peer_ref="-1001", peer_id=1, title="lab", is_active=True))
     isolated_db.commit()
 
-    service = AuditService(SimpleNamespace(client=object()))
+    class Client:
+        async def get_entity(self, ref):
+            return SimpleNamespace(id=ref, title="lab")
+
+    service = AuditService(SimpleNamespace(client=Client()))
     service.client = service.account.client
     service.settings.audit_command_delay = 0
     called = []
