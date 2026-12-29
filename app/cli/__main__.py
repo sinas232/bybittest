@@ -149,6 +149,27 @@ def cmd_probe(args) -> int:
     return 0
 
 
+def cmd_crawl_menus(args) -> int:
+    from app.audit import AuditService
+
+    async def progress(states, edges, label):
+        print(f"[states={states} edges={edges}] {label}")
+
+    async def work():
+        async with AuditService() as service:
+            result = await service.crawl_menus(
+                args.command, max_depth=args.max_depth,
+                max_states=args.max_states, progress=progress,
+            )
+            print(
+                f"✅ menu crawl #{result.run_id}: states={result.states} "
+                f"edges={result.edges} clicked={result.clicked} "
+                f"blocked={result.blocked} failed={result.failed}"
+            )
+    _run_async(work())
+    return 0
+
+
 def cmd_audit_safe(_args) -> int:
     from app.audit import AuditService
 
@@ -186,6 +207,10 @@ def main(argv=None):
     p.add_argument("--end-year", type=int, default=2026)
     p = sub.add_parser("probe", help="send one exact command and archive its observed result")
     p.add_argument("command")
+    p = sub.add_parser("crawl-menus", help="recursively click and document inline menu branches")
+    p.add_argument("command", nargs="?", default="پنل", help="root command that opens the menu")
+    p.add_argument("--max-depth", type=int, default=8)
+    p.add_argument("--max-states", type=int, default=250)
     p = sub.add_parser("audit-safe", help="probe all argument-free SAFE catalogue commands")
 
     args = parser.parse_args(argv)
@@ -205,6 +230,7 @@ def main(argv=None):
         "target": cmd_target,
         "channel-scan": cmd_channel_scan,
         "probe": cmd_probe,
+        "crawl-menus": cmd_crawl_menus,
         "audit-safe": cmd_audit_safe,
     }
     if not args.cmd:

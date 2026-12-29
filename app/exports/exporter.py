@@ -18,6 +18,7 @@ from app.database import crud
 from app.database.base import (
     Messages, KeyboardButtons, CommandTests, SystemLogs,
     AuditTarget, AuditRun, AuditProbe, ChannelPublication,
+    MenuCrawlState, MenuCrawlEdge,
 )
 from app.database.session import get_session
 
@@ -113,6 +114,21 @@ def _export_payload(db) -> dict:
         "links": json.loads(row.links_json or "[]"),
         "source_url": row.source_url, "verified": row.verified,
     } for row in db.execute(select(ChannelPublication)).scalars().all()]
+    menu_states = [{
+        "id": row.id, "run_id": row.run_id, "state_key": row.state_key,
+        "title": row.title, "text": row.text, "depth": row.depth,
+        "path": json.loads(row.path_json or "[]"),
+        "snapshot": json.loads(row.snapshot_json or "{}"),
+        "buttons": json.loads(row.buttons_json or "[]"),
+    } for row in db.execute(select(MenuCrawlState)).scalars().all()]
+    menu_edges = [{
+        "id": row.id, "run_id": row.run_id,
+        "from_state_id": row.from_state_id, "to_state_id": row.to_state_id,
+        "row": row.row_index, "column": row.column_index,
+        "label": row.label, "button_type": row.button_type,
+        "data_ref": row.data_ref, "status": row.status,
+        "error": row.error_info,
+    } for row in db.execute(select(MenuCrawlEdge)).scalars().all()]
 
     return {
         "exported_at": datetime.utcnow().isoformat(),
@@ -122,6 +138,8 @@ def _export_payload(db) -> dict:
         "audit_runs": runs,
         "audit_probes": probes,
         "channel_publications": publications,
+        "menu_states": menu_states,
+        "menu_edges": menu_edges,
         "bots": bots,
         "commands": commands,
         "messages": messages,
@@ -183,6 +201,26 @@ def export_csv(db=None, target_dir: Path | None = None) -> dict:
                 if cmd.error_info:
                     w.writerow([cmd.name, cmd.test_status, cmd.error_info])
         out["errors"] = path
+        # recursively observed menu pages
+        path = target_dir / "menu_states.csv"
+        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["id", "run_id", "depth", "title", "text", "path", "buttons_json"])
+            for row in db.execute(_sel(MenuCrawlState)).scalars().all():
+                w.writerow([row.id, row.run_id, row.depth, row.title, row.text,
+                            row.path_json, row.buttons_json])
+        out["menu_states"] = path
+        # every glass button and the page/state it opened
+        path = target_dir / "menu_edges.csv"
+        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["id", "run_id", "from_state", "to_state", "row", "column",
+                        "label", "type", "data_ref", "status", "error"])
+            for row in db.execute(_sel(MenuCrawlEdge)).scalars().all():
+                w.writerow([row.id, row.run_id, row.from_state_id, row.to_state_id,
+                            row.row_index, row.column_index, row.label, row.button_type,
+                            row.data_ref, row.status, row.error_info])
+        out["menu_edges"] = path
         for _k, p in out.items():
             crud.add_export(db, "csv", "csv", str(p), p.stat().st_size)
         return out

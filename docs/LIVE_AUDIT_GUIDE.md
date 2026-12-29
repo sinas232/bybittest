@@ -72,7 +72,23 @@ python -m app.cli probe 'panel'
 
 `NO_RESPONSE` به معنی «هیچ تغییر قابل مشاهده در window تعیین‌شده نبود» است، نه این‌که دستور قطعاً وجود ندارد. برای سرویس کند، `AUDIT_OBSERVE_SECONDS` را افزایش دهید.
 
-## ۶. تست کاتالوگ
+## ۶. خزش بازگشتی همه منوها و دکمه‌ها
+
+```bash
+python -m app.cli crawl-menus 'پنل' --max-depth 8 --max-states 250
+python -m app.cli crawl-menus 'راهنما' --max-depth 10 --max-states 500
+```
+
+Crawler برای از دست نرفتن شاخه‌های sibling، قبل از هر callback مسیر را از دستور ریشه بازپخش می‌کند. هر صفحه یکتا، متن، keyboard، مختصات ردیف/ستون، callback payload، مسیر و edge مقصد ذخیره می‌شود. دکمه‌های URL/WebApp و برچسب‌های پرداخت، خرید، حذف، خروج، حمله و سایر عملیات تغییردهنده مستند می‌شوند اما خودکار کلیک نمی‌شوند. وضعیت آن‌ها در `menu_edges` دقیقاً به‌صورت `EXTERNAL_*` یا `BLOCKED_STATE_CHANGE` باقی می‌ماند.
+
+از داخل Bot API نیز:
+
+```text
+/crawl_menus پنل
+/crawl_menus راهنما
+```
+
+## ۷. تست کاتالوگ
 
 ```bash
 python -m app.cli audit-safe
@@ -88,13 +104,13 @@ python -m app.cli audit-safe
 
 برای دستور آرگومان‌دار، دستور کامل را خودتان با `/run` یا `probe` بنویسید. دستورهای تغییردهنده در منوی تست نیازمند تأیید همان دستور هستند. `DESTRUCTIVE/SPAM/UNSUPPORTED` در موتور batch اجرا نمی‌شوند.
 
-## ۷. منوهای شیشه‌ای
+## ۸. منوهای شیشه‌ای
 
 اگر پاسخ یا edit دارای inline keyboard باشد، ساختار ردیف/ستون، متن، نوع دکمه و callback payload ذخیره می‌شود. Inspector callback را خودکار کلیک نمی‌کند، چون callback ناشناخته می‌تواند خرید، حذف، تغییر تنظیمات یا عملیات غیرقابل‌بازگشت انجام دهد.
 
 برای بررسی یک مسیر menu، مدیر می‌تواند command یا callback متناظر را مرحله‌به‌مرحله و آگاهانه اجرا کند؛ هر state جداگانه در evidence باقی می‌ماند.
 
-## ۸. گزارش نهایی
+## ۹. گزارش نهایی
 
 ```bash
 python -m app.cli export zip
@@ -110,7 +126,7 @@ python -m app.cli export zip
 - `FAILED`: خطای RPC، دسترسی، FloodWait یا خطای دیگر؛
 - `REQUIRES_MANUAL_APPROVAL`: خودکار اجرا نشده است.
 
-## ۹. راه‌اندازی Bot API
+## ۱۰. راه‌اندازی Bot API
 
 ```bash
 python -m app.cli run

@@ -95,7 +95,9 @@ python -m app.cli run
 ```bash
 python -m app.cli target 'https://t.me/+GROUP_INVITE'
 python -m app.cli channel-scan --channel AroxSelf --start-year 2016 --end-year 2026
-python -m app.cli probe 'panel'
+python -m app.cli probe 'پنل'
+python -m app.cli crawl-menus 'پنل' --max-depth 8 --max-states 250
+python -m app.cli crawl-menus 'راهنما' --max-depth 10 --max-states 500
 python -m app.cli audit-safe
 python -m app.cli export zip
 ```

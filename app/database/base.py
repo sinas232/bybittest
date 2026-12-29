@@ -418,6 +418,47 @@ class AuditProbe(Base):
     run: Mapped["AuditRun"] = relationship(back_populates="probes")
 
 
+class MenuCrawlState(Base):
+    """One unique menu/page observed while recursively clicking callbacks."""
+
+    __tablename__ = "menu_crawl_states"
+    __table_args__ = (
+        UniqueConstraint("run_id", "state_key", name="uq_menu_crawl_run_state"),
+        Index("ix_menu_crawl_states_run", "run_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("audit_runs.id"), nullable=False)
+    state_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(256), default="")
+    text: Mapped[str] = mapped_column(Text, default="")
+    depth: Mapped[int] = mapped_column(Integer, default=0)
+    path_json: Mapped[str] = mapped_column(Text, default="[]")
+    snapshot_json: Mapped[str] = mapped_column(Text, default="{}")
+    buttons_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class MenuCrawlEdge(Base):
+    """A button and the state it opens (or why it was not auto-clicked)."""
+
+    __tablename__ = "menu_crawl_edges"
+    __table_args__ = (Index("ix_menu_crawl_edges_run", "run_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("audit_runs.id"), nullable=False)
+    from_state_id: Mapped[int] = mapped_column(ForeignKey("menu_crawl_states.id"), nullable=False)
+    to_state_id: Mapped[int | None] = mapped_column(ForeignKey("menu_crawl_states.id"), nullable=True)
+    row_index: Mapped[int] = mapped_column(Integer, default=0)
+    column_index: Mapped[int] = mapped_column(Integer, default=0)
+    label: Mapped[str] = mapped_column(String(256), default="")
+    button_type: Mapped[str] = mapped_column(String(32), default="other")
+    data_ref: Mapped[str] = mapped_column(String(512), default="")
+    status: Mapped[str] = mapped_column(String(32), default="DISCOVERED")
+    error_info: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class ChannelPublication(Base):
     """One row per @AroxSelf channel publication (post).
 

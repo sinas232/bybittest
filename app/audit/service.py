@@ -452,6 +452,19 @@ class AuditService:
                 db.commit()
             return ProbeResult(probe_id, command_text, "FAILED", error=error, snapshots=snapshots)
 
+    async def crawl_menus(self, root_command: str = "پنل", *, max_depth: int = 8,
+                          max_states: int = 250, requested_by: int | None = None,
+                          progress=None):
+        """Recursively click and document every safe callback menu branch."""
+        if not self.client:
+            await self.connect()
+        from app.audit.menu_crawler import MenuCrawler
+        crawler = MenuCrawler(self)
+        return await crawler.crawl(
+            root_command, max_depth=max_depth, max_states=max_states,
+            requested_by=requested_by, progress=progress,
+        )
+
     async def run_safe_catalogue(self, *, requested_by: int | None = None,
                                  progress: Callable[[int, int, ProbeResult], Awaitable[None]] | None = None) -> int:
         """Probe only argument-free SAFE commands, sequentially and rate-limited."""

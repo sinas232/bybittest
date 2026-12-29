@@ -482,6 +482,34 @@ def create_dispatcher(rate_limiter: RateLimiter | None = None):
         except Exception as exc:
             await message.answer(f"⚠️ پروب اجرا نشد: {html.escape(str(exc))}", parse_mode="HTML")
 
+    @dp.message(F.text.startswith("/crawl_menus"))
+    async def cmd_crawl_menus(message: Message):
+        parts = (message.text or "").split(maxsplit=1)
+        root_command = parts[1].strip() if len(parts) > 1 else "پنل"
+        await message.answer(
+            f"🌳 خزش بازگشتی منو از دستور <code>{html.escape(root_command)}</code> شروع شد. "
+            "هر شاخه callback از ریشه بازپخش و مستند می‌شود؛ لینک‌ها و عملیات مخرب فقط ثبت و کلیک نمی‌شوند.",
+            parse_mode="HTML",
+        )
+
+        async def work():
+            from app.audit import AuditService
+            try:
+                async with AuditService() as service:
+                    result = await service.crawl_menus(
+                        root_command, requested_by=message.from_user.id,
+                    )
+                await message.answer(
+                    f"✅ خزش منو #{result.run_id} کامل شد\n"
+                    f"صفحه‌ها: {result.states}\nدکمه‌ها: {result.edges}\n"
+                    f"کلیک‌شده: {result.clicked}\nثبت بدون کلیک: {result.blocked}\n"
+                    f"خطا: {result.failed}"
+                )
+            except Exception as exc:
+                await message.answer(f"⚠️ خزش منو شکست خورد: {html.escape(str(exc))}", parse_mode="HTML")
+
+        _track_task(asyncio.create_task(work()))
+
     @dp.message(F.text == "/scan_channel")
     async def cmd_scan_channel(message: Message):
         await message.answer("🕰 اسکن زندهٔ همه پست‌های قابل‌دسترسی @AroxSelf از ۲۰۱۶ تا ۲۰۲۶ شروع شد.")
@@ -755,6 +783,7 @@ def main():
             {"command": "target", "description": "تعیین گروه آزمایش"},
             {"command": "run", "description": "پروب یک دستور واقعی"},
             {"command": "scan_channel", "description": "اسکن زنده کانال ۲۰۱۶ تا ۲۰۲۶"},
+            {"command": "crawl_menus", "description": "خزش همه صفحه‌ها و دکمه‌های منو"},
             {"command": "audit_safe", "description": "تست خودکار دستورات ایمن"},
             {"command": "audit_status", "description": "وضعیت آخرین بررسی"},
             {"command": "selfbot_panel", "description": "بررسی پنل واقعی"},
