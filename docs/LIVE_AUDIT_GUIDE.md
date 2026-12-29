@@ -83,7 +83,7 @@ Crawler ابتدا state را نگه می‌دارد و بعد از بررسی �
 
 رنگ RGB و اندازه پیکسلی را Telegram MTProto اعلام نمی‌کند و کلاینت آن را render می‌کند؛ پروژه به‌جای حدس، style معنایی موجود، ترتیب row/column، طول متن و نوع دکمه را ثبت می‌کند. رسانه‌های پاسخ دانلود می‌شوند و در پوشه `media/` بسته خروجی قرار می‌گیرند. فایل `AGENT_REPLICATION_SPEC.md` یک مشخصات آماده پیاده‌سازی از commandها، صفحه‌ها، layoutها و transitionها تولید می‌کند.
 
-Crawler از polling سریع و تطبیقی استفاده می‌کند: edit همان message هر ۰٫۱۵ ثانیه بررسی می‌شود، recent messages فقط دوره‌ای خوانده می‌شوند، اولین state کامل بلافاصله پذیرفته می‌شود و callback بدون تغییر ظاهری پس از ۱ ثانیه به‌عنوان `no_visible_change` ثبت می‌شود. تنظیمات قابل تغییر در `.env`: `MENU_POLL_INTERVAL`، `MENU_ACTION_TIMEOUT`، `MENU_ACTION_DELAY` و `MENU_ROOT_TIMEOUT`.
+Crawler از polling سریع و تطبیقی استفاده می‌کند: edit همان message هر ۰٫۰۵ ثانیه بررسی می‌شود، recent messages فقط دوره‌ای خوانده می‌شوند، state کامل در اولین fetch پذیرفته می‌شود و callback بدون تغییر ظاهری پس از ۰٫۴ ثانیه به‌عنوان `no_visible_change` ثبت می‌شود. پاسخ toast/alert حتی بدون انتظار ثبت می‌شود. toggleهای هم‌صفحه بدون revert اضافی ادامه پیدا می‌کنند. تنظیمات قابل تغییر در `.env`: `MENU_POLL_INTERVAL`، `MENU_ACTION_TIMEOUT`، `MENU_ACTION_DELAY` و `MENU_ROOT_TIMEOUT`.
 
 از داخل Bot API نیز:
 
@@ -106,7 +106,19 @@ python -m app.cli audit-safe
 
 بقیه با شمارنده `skipped_items` ثبت می‌شوند. هیچ مقدار user id، لینک، متن یا permission توسط سیستم حدس زده نمی‌شود.
 
-برای حسابرسی ردیف‌به‌ردیف کل کاتالوگ:
+برای اجرای یکپارچهٔ کل پروژه (اسکن همه بخش‌های کانال، حسابرسی تمام دستورات، تشخیص خودکار هر پاسخ دارای keyboard، خزش تمام آن منوها و ساخت ZIP نهایی):
+
+```bash
+python -m app.cli full-audit \
+  --include-unknown \
+  --approve-state-changing \
+  --max-depth 20 \
+  --max-states-per-root 2000
+```
+
+اگر اسکن کانال قبلاً کامل شده است، برای سرعت بیشتر `--skip-channel-scan` اضافه کنید. ریشه‌های `پنل` و `راهنما` پیش‌فرض‌اند و هر command که هنگام audit یک keyboard واقعی نشان دهد نیز خودکار به فهرست rootها افزوده می‌شود.
+
+برای حسابرسی ردیف‌به‌ردیف کل کاتالوگ به‌صورت جداگانه:
 
 ```bash
 python -m app.cli audit-catalogue --include-unknown --approve-state-changing

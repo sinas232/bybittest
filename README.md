@@ -103,6 +103,9 @@ python -m app.cli crawl-menus 'راهنما' --max-depth 10 --max-states 500
 python -m app.cli audit-safe
 # حسابرسی تک‌تک ردیف‌های کاتالوگ؛ UNKNOWN و تغییردهنده فقط با تأیید صریح:
 python -m app.cli audit-catalogue --include-unknown --approve-state-changing
+# اجرای یکپارچه: کانال → کل دستورات → تمام پاسخ‌های دارای دکمه → خروجی نهایی
+python -m app.cli full-audit --include-unknown --approve-state-changing \
+  --max-depth 20 --max-states-per-root 2000
 python -m app.cli export zip
 ```
 
@@ -124,10 +127,10 @@ python -m app.cli export zip
 AUDIT_OBSERVE_SECONDS=8
 AUDIT_POLL_INTERVAL=1
 AUDIT_COMMAND_DELAY=3
-MENU_POLL_INTERVAL=0.15
-MENU_ACTION_TIMEOUT=1.0
-MENU_ACTION_DELAY=0.20
-MENU_ROOT_TIMEOUT=8
+MENU_POLL_INTERVAL=0.05
+MENU_ACTION_TIMEOUT=0.40
+MENU_ACTION_DELAY=0.03
+MENU_ROOT_TIMEOUT=5
 ```
 
 ## خروجی شواهد

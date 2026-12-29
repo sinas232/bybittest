@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 
 from app.config import get_settings
@@ -189,6 +190,68 @@ def cmd_audit_catalogue(args) -> int:
     return 0
 
 
+def cmd_full_audit(args) -> int:
+    """Channel → every command → every discovered keyboard → final package."""
+    from app.audit import AuditService
+
+    async def command_progress(done, total, result):
+        print(f"[command {done}/{total}] {result.command_text}: {result.status}")
+
+    async def work():
+        async with AuditService() as service:
+            if not args.skip_channel_scan:
+                scan_id = await service.scan_channel(
+                    args.channel, args.start_year, args.end_year,
+                )
+                print(f"✅ channel scan #{scan_id}")
+
+            catalogue_run = await service.run_catalogue(
+                approve_state_changing=args.approve_state_changing,
+                include_unknown=args.include_unknown,
+                progress=command_progress,
+            )
+            print(f"✅ catalogue audit #{catalogue_run}")
+
+            # Every command response that exposed a keyboard becomes a menu
+            # root automatically. Explicit roots cover branded entry points.
+            from sqlalchemy import select
+            from app.database.base import AuditProbe
+            roots = list(dict.fromkeys(args.root or ["پنل", "راهنما"]))
+            with get_session() as db:
+                probes = list(db.execute(select(AuditProbe).where(
+                    AuditProbe.run_id == catalogue_run,
+                )).scalars().all())
+            for probe in probes:
+                try:
+                    snapshots = json.loads(probe.snapshots_json or "[]")
+                except Exception:
+                    snapshots = []
+                if any((s.get("keyboard") or {}).get("buttons_total", 0) for s in snapshots):
+                    if probe.command_text and probe.command_text not in roots:
+                        roots.append(probe.command_text)
+
+            print(f"🌳 menu roots discovered: {len(roots)}")
+            for index, root in enumerate(roots, 1):
+                print(f"\n[root {index}/{len(roots)}] {root}")
+                try:
+                    result = await service.crawl_menus(
+                        root, max_depth=args.max_depth,
+                        max_states=args.max_states_per_root,
+                    )
+                    print(
+                        f"✅ menu #{result.run_id}: states={result.states} edges={result.edges} "
+                        f"back={result.back_restores} replay={result.replay_fallbacks}"
+                    )
+                except Exception as exc:
+                    print(f"⚠️ root {root}: {type(exc).__name__}: {exc}", file=sys.stderr)
+
+        from app.exports.exporter import export_zip
+        print(f"✅ final package: {export_zip()}")
+
+    _run_async(work())
+    return 0
+
+
 def cmd_audit_safe(_args) -> int:
     from app.audit import AuditService
 
@@ -236,6 +299,16 @@ def main(argv=None):
     p.add_argument("--include-unknown", action="store_true",
                    help="explicitly send UNKNOWN discovered commands")
     p = sub.add_parser("audit-safe", help="probe all argument-free SAFE catalogue commands")
+    p = sub.add_parser("full-audit", help="scan channel, test commands, crawl every discovered menu, export")
+    p.add_argument("--channel", default="AroxSelf")
+    p.add_argument("--start-year", type=int, default=2016)
+    p.add_argument("--end-year", type=int, default=2026)
+    p.add_argument("--skip-channel-scan", action="store_true")
+    p.add_argument("--include-unknown", action="store_true")
+    p.add_argument("--approve-state-changing", action="store_true")
+    p.add_argument("--root", action="append", help="extra/override menu root; may be repeated")
+    p.add_argument("--max-depth", type=int, default=20)
+    p.add_argument("--max-states-per-root", type=int, default=2000)
 
     args = parser.parse_args(argv)
     setup_logging()
@@ -257,6 +330,7 @@ def main(argv=None):
         "crawl-menus": cmd_crawl_menus,
         "audit-catalogue": cmd_audit_catalogue,
         "audit-safe": cmd_audit_safe,
+        "full-audit": cmd_full_audit,
     }
     if not args.cmd:
         parser.print_help()

@@ -188,27 +188,41 @@ class MenuCrawler:
             raise RuntimeError(f"button [{row},{column}] no longer exists")
         baseline = state_key(snapshot)
         callback_answer = await buttons[row][column].click()
+
+        # click() returns after Telegram has processed the callback. In the
+        # common edit-in-place case the very first fetch already contains the
+        # new menu, so avoid entering a timeout loop at all.
+        refreshed = await self.client.get_messages(peer, ids=int(message.id))
+        refreshed = refreshed or message
+        immediate = extract_message(refreshed)
+        if state_key(immediate) != baseline:
+            return refreshed, immediate
+
+        answer_meta = {
+            "message": getattr(callback_answer, "message", "") or "" if callback_answer else "",
+            "alert": bool(getattr(callback_answer, "alert", False)) if callback_answer else False,
+            "url": getattr(callback_answer, "url", "") or "" if callback_answer else "",
+            "cache_time": getattr(callback_answer, "cache_time", None) if callback_answer else None,
+        }
+        # A toast/alert/URL is a complete observable response and cannot edit
+        # later; return immediately rather than spending the no-change budget.
+        if answer_meta["message"] or answer_meta["alert"] or answer_meta["url"]:
+            immediate["callback_answer"] = answer_meta
+            immediate["callback_no_visible_change"] = True
+            return refreshed, immediate
+
         result = await self._wait_state(
             peer, int(message.id), baseline=baseline,
-            timeout=max(0.4, float(self.settings.menu_action_timeout)),
+            timeout=max(0.12, float(self.settings.menu_action_timeout)),
         )
         if result is not None:
             return result[0], result[1]
 
-        # Some buttons only answer with a toast/ack or deliberately perform no
-        # visible mutation. That is valid evidence, not an 8-second failure.
-        refreshed = await self.client.get_messages(peer, ids=int(message.id))
-        refreshed = refreshed or message
-        unchanged = extract_message(refreshed)
-        if callback_answer is not None:
-            unchanged["callback_answer"] = {
-                "message": getattr(callback_answer, "message", "") or "",
-                "alert": bool(getattr(callback_answer, "alert", False)),
-                "url": getattr(callback_answer, "url", "") or "",
-                "cache_time": getattr(callback_answer, "cache_time", None),
-            }
-        unchanged["callback_no_visible_change"] = True
-        return refreshed, unchanged
+        # Some buttons deliberately perform no visible mutation. That is valid
+        # evidence, not a failure and not a reason to reopen the root menu.
+        immediate["callback_answer"] = answer_meta
+        immediate["callback_no_visible_change"] = True
+        return refreshed, immediate
 
     async def _replay(self, peer, command: str, path: tuple[tuple[int, int], ...]):
         self.replay_fallbacks += 1
@@ -343,51 +357,63 @@ class MenuCrawler:
             original_buttons = list(snapshot.get("keyboard", {}).get("flat", []))
             current_message, current_snapshot = message, snapshot
 
-            for button in original_buttons:
+            for original_button in original_buttons:
                 if counters["states"] >= max_states:
                     break
+                step = (int(original_button.get("row", 0)), int(original_button.get("column", 0)))
+                # Toggle labels may change ✔️/✖️ while their coordinates stay
+                # stable. Use the currently visible metadata for exact evidence.
+                visible = current_snapshot.get("keyboard", {}).get("flat", [])
+                button = next((b for b in visible if (
+                    int(b.get("row", 0)), int(b.get("column", 0))
+                ) == step), original_button)
+                source_snapshot = current_snapshot
+                source_node = await record_state(current_message, source_snapshot, depth, path)
+                source_layout = layout_key(source_snapshot)
                 counters["edges"] += 1
                 may_click, policy = button_policy(button)
                 if not may_click:
                     counters["blocked"] += 1
                     self._store_edge(
-                        run_id, node.id, button, policy,
-                        analysis=transition_analysis(snapshot, None, button),
+                        run_id, source_node.id, button, policy,
+                        analysis=transition_analysis(source_snapshot, None, button),
                     )
                     continue
-                step = (int(button.get("row", 0)), int(button.get("column", 0)))
                 try:
                     child_message, child_snapshot = await self._click(
-                        peer, current_message, current_snapshot, *step,
+                        peer, current_message, source_snapshot, *step,
                     )
                     counters["clicked"] += 1
                     child = await record_state(child_message, child_snapshot, depth + 1, path + (step,))
-                    analysis = transition_analysis(snapshot, child_snapshot, button)
+                    analysis = transition_analysis(source_snapshot, child_snapshot, button)
 
-                    # Expand genuinely new page layouts. Toggle variants are
-                    # recorded but not recursively exploded.
-                    if layout_key(child_snapshot) != current_layout:
+                    if layout_key(child_snapshot) == source_layout:
+                        # Keep walking the same page after a selector/toggle.
+                        # Reverting every toggle doubled callback traffic and
+                        # provided no additional menu coverage.
+                        current_message, current_snapshot = child_message, child_snapshot
+                        restore = "continue_same_layout"
+                    else:
                         child_message, child_snapshot = await explore(
                             child_message, child_snapshot, path + (step,), depth + 1,
                         )
-
-                    current_message, current_snapshot, restore = await self._restore_parent(
-                        peer, root_command, path, snapshot,
-                        child_message, child_snapshot, step,
-                    )
+                        current_message, current_snapshot, restore = await self._restore_parent(
+                            peer, root_command, path, source_snapshot,
+                            child_message, child_snapshot, step,
+                        )
                     analysis["effect"]["restore_method"] = restore
-                    self._store_edge(run_id, node.id, button, "CLICKED", child.id, analysis)
+                    self._store_edge(run_id, source_node.id, button, "CLICKED", child.id, analysis)
                 except Exception as exc:
                     counters["failed"] += 1
                     self._store_edge(
-                        run_id, node.id, button, "CLICK_FAILED",
-                        analysis=transition_analysis(snapshot, None, button),
+                        run_id, source_node.id, button, "CLICK_FAILED",
+                        analysis=transition_analysis(source_snapshot, None, button),
                         error=f"{type(exc).__name__}: {exc}",
                     )
                     current_message, current_snapshot = await self._replay(peer, root_command, path)
                 if progress:
                     await progress(counters["states"], counters["edges"], button.get("text", ""))
-                await asyncio.sleep(max(0.05, float(self.settings.menu_action_delay)))
+                await asyncio.sleep(max(0.01, float(self.settings.menu_action_delay)))
             return current_message, current_snapshot
 
         try:
