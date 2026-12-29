@@ -40,7 +40,7 @@ def test_pagination_keyboard_contains_page_info():
 
 
 def test_section_titles_complete():
-    assert len(SECTION_TITLES) == 16
+    assert len(SECTION_TITLES) == 18
     assert "account_connection" in SECTION_TITLES
     assert "help" in SECTION_TITLES
 

@@ -1,10 +1,13 @@
 # 📜 کاتالوگ دستورات (خروجی خودکار از `app/selfbot/commands.py`)
 
-> مبنای این کاتالوگ: کانال عمومی `@AroxSelf` — هر دستور از **پست ۶۳** تا **آخرین پست** کانال
-> (شامل بلوک دسامبر ۲۰۱۸، بلوک ژانویه ۲۰۱۹، بلوک‌های ۲۰۲۰–۲۰۲۱ و سپس بلوک‌های ۲۰۲۳) پیاده‌سازی/مستند شده است.
+> مبنای این کاتالوگ: کانال عمومی `@AroxSelf` — هر دستور از **پست ۶۳** تا **آخرین پست (۹۴۲ — اکتبر ۲۰۲۶)**
+> کانال (بلوک‌های ۲۰۱۸–۲۰۱۹، ۲۰۲۰–۲۰۲۲، ۲۰۲۳، ۲۰۲۴، ۲۰۲۵ و ۲۰۲۶) مستند شده است.
 > **هیچ دستوری به‌صورت تست‌شده روی گروه زنده ثبت نمی‌شود** — تمام موارد فقط مستند شده‌اند.
 
-**آمار فعلی:** ✅ SAFE = 27 · 🛡 GATED = 257 (واقعی = 12) · ⛔ EXCLUDED = 15 · **جمع = 299**
+**آمار فعلی (از `app/selfbot/commands.py`):** ✅ SAFE = 41 · 🛡 GATED = 303 (واقعی = 12) · ⛔ EXCLUDED = 15 · **جمع = 359**
+
+> مبنای اصلی برای آمار زنده `app/selfbot/commands.py::stats()` است؛ این ظاهر فقط گیف گزارش است.
+> فهرست دستورات ۲۰۲۳–۲۰۲۶ در پایین این فایل هم در جدول "بخش ۲۰۲۳–۲۰۲۶" آمده‌است.
 
 > **GATED** فقط پس از تأیید صریح کاربر در گروه؛ دستورات واقعی بلافاصله اجرا می‌شوند.
 > **EXCLUDED** هرگز اجرا نمی‌شود — نام و دلیل حذف در پاسخ ذکر می‌شود.
@@ -310,6 +313,63 @@
 | 297 | `flood / fwdflood / flood reply` | Flood / fwdflood | Excluded | ⛔ حذف‌شده — هرگز اجرا نمی‌شود |
 | 298 | `smusic` | smusic | Excluded | ⛔ حذف‌شده — هرگز اجرا نمی‌شود |
 | 299 | `come on` | come on | Excluded | ⛔ حذف‌شده — هرگز اجرا نمی‌شود |
+
+## بخش ۲۰۲۳–۲۰۲۶ (مستند‌شده از آخرین پست‌های کانال — پست ۷۵۰ تا ۹۴۲)
+تمام این دستورات فقط مستند و اجرا نشده‌اند؛ هیچ‌کدامشان تست‌شده نیستند (هیچ دستوری بدون تأیید و حساب مجاز اجرا نشد).
+### 2023 (7 دستور)
+| دستور | قالب | دسته | وضعیت |
+|---|---|---|---|
+| `getip` | getip ADDRESS | Info | ✅ SAFE (فقط مستند) |
+| `newtimer` | newtimer NAME | Automation | ✅ SAFE (فقط مستند) |
+| `deltimer` | deltimer NAME | Automation | ✅ SAFE (فقط مستند) |
+| `timers` | timers | Automation | ✅ SAFE (فقط مستند) |
+| `clean_timers` | clean timers | Automation | ✅ SAFE (فقط مستند) |
+| `gfile` | Gfile LINK | Media | 🛡 GATED (تأیید دستی) |
+| `sunextract` | sunextract NAME | Media | 🛡 GATED (تأیید دستی) |
+### 2024 (9 دستور)
+| دستور | قالب | دسته | وضعیت |
+|---|---|---|---|
+| `crypto_on` | crypto on | Automation | ✅ SAFE (فقط مستند) |
+| `crypto_off` | crypto off | Automation | ✅ SAFE (فقط مستند) |
+| `checktron` | checktron HASH | Links | ✅ SAFE (فقط مستند) |
+| `sdigi` | sDigi QUERY | Links | ✅ SAFE (فقط مستند) |
+| `sdigip` | sdigip ID | Links | ✅ SAFE (فقط مستند) |
+| `sdigicomments` | sdigicomments ID | Links | ✅ SAFE (فقط مستند) |
+| `setbot` | setbot TOKEN | Account | 🛡 GATED (تأیید دستی) |
+| `checkjoin` | Checkjoin | Group | 🛡 GATED (تأیید دستی) |
+| `getpinstories` | getpinstories USER | Media | 🛡 GATED (تأیید دستی) |
+### 2025 (20 دستور)
+| دستور | قالب | دسته | وضعیت |
+|---|---|---|---|
+| `msgid` | msgid | Info | ✅ SAFE (فقط مستند) |
+| `checksavedelete` | checksavedelete | Account | ✅ SAFE (فقط مستند) |
+| `setsupport` | setsupport CHAT | Account | 🛡 GATED (تأیید دستی) |
+| `statustime_on` | statustime on | Account | 🛡 GATED (تأیید دستی) |
+| `statustime_off` | statustime off | Account | 🛡 GATED (تأیید دستی) |
+| `randommusic_on` | randommusic on | Account | 🛡 GATED (تأیید دستی) |
+| `randommusic_off` | randommusic off | Account | 🛡 GATED (تأیید دستی) |
+| `addprofile` | addprofile | Profile | 🛡 GATED (تأیید دستی) |
+| `fwd` | fwd CHAT | Messages | 🛡 GATED (تأیید دستی) |
+| `send` | send CHAT | Messages | 🛡 GATED (تأیید دستی) |
+| `markread_timed` | markread MINUTES | Messages | 🛡 GATED (تأیید دستی) |
+| `delmarkread` | delmarkread | Messages | 🛡 GATED (تأیید دستی) |
+| `tagread` | tagread MINUTES | Messages | 🛡 GATED (تأیید دستی) |
+| `deltagread` | deltagread | Messages | 🛡 GATED (تأیید دستی) |
+| `readreaction_on` | readreaction on | Messages | 🛡 GATED (تأیید دستی) |
+| `readreaction_off` | readreaction off | Messages | 🛡 GATED (تأیید دستی) |
+| `readreactionall_on` | readreactionall on | Messages | 🛡 GATED (تأیید دستی) |
+| `readreactionall_off` | readreactionall off | Messages | 🛡 GATED (تأیید دستی) |
+| `creategp` | creategp NAME | Group | 🛡 GATED (تأیید دستی) |
+| `createch` | createch NAME | Group | 🛡 GATED (تأیید دستی) |
+### 2026 (6 دستور)
+| دستور | قالب | دسته | وضعیت |
+|---|---|---|---|
+| `serror` | serror CODE | Links | ✅ SAFE (فقط مستند) |
+| `sphoto` | Sphoto FILE | Media | 🛡 GATED (تأیید دستی) |
+| `randomprofile_on` | randomprofile on | Account | 🛡 GATED (تأیید دستی) |
+| `randomprofile_off` | randomprofile off | Account | 🛡 GATED (تأیید دستی) |
+| `melli_on` | melli net on | Account | 🛡 GATED (تأیید دستی) |
+| `melli_off` | melli net off | Account | 🛡 GATED (تأیید دستی) |
 
 ## قوانین
 

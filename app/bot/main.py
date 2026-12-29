@@ -26,7 +26,7 @@ from app.core.pagination import paginate
 from app.database import crud
 from app.database.base import (
     ConnectedBots, Commands, Menus, Messages, MediaFiles, SystemLogs, DatabaseVersion,
-    InteractionSessions,
+    InteractionSessions, ChannelPublication, HistoricalVersion, PublicationCommand, SourceReference,
 )
 from app.database.session import get_session, init_db
 from app.security.auth import is_authorized, record_seen
@@ -235,6 +235,38 @@ def _section_text(section: str, db, page: int = 1):
         logs = crud.list_logs(db, limit=20)
         rows = "\n".join(f"• <b>{e.level}</b> <i>{e.source}</i> — {html.escape(e.message[:120])}" for e in logs) or "—"
         text = S["logs"].format(logs=rows)
+        return text, _back_keyboard()
+    if section == "history":
+        pubs = list(db.execute(
+            select(ChannelPublication).order_by(ChannelPublication.published_date_iso)
+        ).scalars().all())
+        versions = list(db.execute(
+            select(HistoricalVersion).order_by(HistoricalVersion.first_seen_date)
+        ).scalars().all())
+        cmd_links = list(db.execute(select(PublicationCommand)).scalars().all())
+        sources = list(db.execute(select(SourceReference)).scalars().all())
+        timeline = "\n".join(
+            f"• #{p.post_id} <i>{html.escape(p.published_date_iso)}</i> — {html.escape((p.text or '')[:90])}"
+            for p in pubs[-12:]
+        ) or "—"
+        text = S["history"].format(
+            publications=len(pubs),
+            versions=len(versions),
+            commands=len(cmd_links),
+            sources=len(sources),
+            latest_post=(pubs[-1].post_id if pubs else "—"),
+            timeline=timeline,
+        )
+        return text, _back_keyboard()
+    if section == "version_history":
+        versions = list(db.execute(
+            select(HistoricalVersion).order_by(HistoricalVersion.first_seen_date)
+        ).scalars().all())
+        rows = "\n".join(
+            f"• <b>v{html.escape(v.version)}</b> <i>{html.escape(v.first_seen_date)}</i> — {html.escape((v.summary or '')[:100])}"
+            for v in versions
+        ) or "—"
+        text = S["version_history"].format(versions=rows)
         return text, _back_keyboard()
     if section == "help":
         return S["help"], _back_keyboard()

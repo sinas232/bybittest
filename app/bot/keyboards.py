@@ -11,7 +11,7 @@ def main_menu_keyboard() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     for i, (key, label) in enumerate(SECTIONS):
         b.button(text=label, callback_data=f"section:{key}:1")
-    b.adjust(2, 2, 2, 2, 2, 2)
+    b.adjust(2)
     return b.as_markup()
 
 

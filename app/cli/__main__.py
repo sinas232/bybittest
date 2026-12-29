@@ -67,6 +67,17 @@ def cmd_monitor(_args) -> int:
     return 0
 
 
+def cmd_history_seed(_args) -> int:
+    from app.discovery.history_seed import seed_history, seed_summary
+    report = seed_history()
+    summary = seed_summary()
+    print(f"✅ history seeded: {report}")
+    print(f"📊 publications={summary['publications']} versions={summary['versions']} "
+          f"commands={summary['publication_commands']} sources={summary['source_references']} "
+          f"latest=#{summary['latest_post']}")
+    return 0
+
+
 def cmd_db_info(_args) -> int:
     from app.database import crud
     from sqlalchemy import select
@@ -99,6 +110,7 @@ def main(argv=None):
     p = sub.add_parser("monitor", help="show live monitor snapshot")
     p = sub.add_parser("db-info", help="show database info")
     p = sub.add_parser("run", help="start the management bot")
+    p = sub.add_parser("history-seed", help="seed the 10-year @AroxSelf publication timeline")
 
     args = parser.parse_args(argv)
     setup_logging()
@@ -111,6 +123,7 @@ def main(argv=None):
         "monitor": cmd_monitor,
         "db-info": cmd_db_info,
         "run": cmd_run,
+        "history-seed": cmd_history_seed,
     }
     if not args.cmd:
         parser.print_help()

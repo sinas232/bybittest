@@ -341,3 +341,89 @@ class DatabaseVersion(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     schema_version: Mapped[str] = mapped_column(String(32), default="1")
     applied_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ChannelPublication(Base):
+    """One row per @AroxSelf channel publication (post).
+
+    This is the historical timeline: every command-bearing post recorded with
+    its real date, version, features and source link. Honestly marked — rows
+    here are REAL publications observed in this project's fetches, never
+    fabricated.
+    """
+
+    __tablename__ = "channel_publications"
+    __table_args__ = (
+        UniqueConstraint("post_id", name="uq_channel_publications_post_id"),
+        Index("ix_channel_publications_published_at", "published_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    post_id: Mapped[str] = mapped_column(String(32), nullable=False)  # t.me/<channel>/<id>
+    channel: Mapped[str] = mapped_column(String(64), default="AroxSelf")
+    published_at: Mapped[str] = mapped_column(String(32), default="")  # original-date string, e.g. "February 20"
+    published_date_iso: Mapped[str] = mapped_column(String(20), default="")  # YYYY-MM-DD (best-effort, may be partial)
+    category: Mapped[str] = mapped_column(String(32), default="text")  # text|video|poll|image|other
+    text: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[str] = mapped_column(String(32), default="")  # release version mentioned, e.g. "12.12.0"
+    is_update: Mapped[bool] = mapped_column(Boolean, default=False)
+    features_json: Mapped[str] = mapped_column(Text, default="[]")  # JSON list of short feature strings
+    links_json: Mapped[str] = mapped_column(Text, default="[]")  # JSON list of URLs found in the post
+    source_url: Mapped[str] = mapped_column(String(256), default="")
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)  # True = fetched & recorded by this project
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    commands: Mapped[list["PublicationCommand"]] = relationship(
+        back_populates="publication", cascade="all, delete-orphan"
+    )
+
+
+class PublicationCommand(Base):
+    """Publication → command join (many-to-many, ordered list of keys)."""
+
+    __tablename__ = "publication_commands"
+    __table_args__ = (Index("ix_publication_commands_publication_id", "publication_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    publication_id: Mapped[int] = mapped_column(ForeignKey("channel_publications.id"), nullable=False)
+    command_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), default="new")  # new|changed|doc
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    publication: Mapped["ChannelPublication"] = relationship(back_populates="commands")
+
+
+class HistoricalVersion(Base):
+    """Release-version timeline of the AroxSelf self-bot.
+
+    Only versions the channel itself actually announced are recorded —
+    nothing is invented.
+    """
+
+    __tablename__ = "historical_versions"
+    __table_args__ = (UniqueConstraint("version", name="uq_historical_versions_version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    version: Mapped[str] = mapped_column(String(32), nullable=False)
+    first_seen_publication_id: Mapped[int | None] = mapped_column(
+        ForeignKey("channel_publications.id"), nullable=True
+    )
+    first_seen_date: Mapped[str] = mapped_column(String(32), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SourceReference(Base):
+    """Bibliography / source registry for the replication documentation."""
+
+    __tablename__ = "source_references"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(256), default="")
+    url: Mapped[str] = mapped_column(String(512), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), default="channel")  # channel|post|docs|release
+    post_id: Mapped[str] = mapped_column(String(32), default="")
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

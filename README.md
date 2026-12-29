@@ -133,7 +133,7 @@ python -m app.cli export zip   # یا json / html / csv
 | [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md) | راهنمای مدیر (فارسی) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | معماری |
 | [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) | طرح دیتابیس |
-| [docs/COMMAND_CATALOG.md](docs/COMMAND_CATALOG.md) | کاتالوگ ۲۹۹ دستور |
+| [docs/COMMAND_CATALOG.md](docs/COMMAND_CATALOG.md) | کاتالوگ ۳۵۹ دستور (۴۱ SAFE / ۳۰۳ GATED / ۱۵ EXCLUDED) |
 | [docs/TEST_REPORT.md](docs/TEST_REPORT.md) | گزارش تست‌ها |
 | [docs/SECURITY.md](docs/SECURITY.md) | امنیت |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | عیب‌یابی |

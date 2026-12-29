@@ -240,10 +240,13 @@ Telethon مستنداً دکمه‌های inline را برای حساب‌های
 
 | طبقه | تعداد |
 |---|---|
-| ✅ SAFE (خودکار) | 27 (ping/panel/help/id/randnum/getjoins/getlefts/time-series/set 24h/convertdate/MyProfile/calc/mychats/age/sinfo/typing/untyping) |
-| 🛡 GATED (تأیید دستی) | 257 (از این تعداد، ۱۲ دستور پیاده‌سازی واقعی دارند: newtitle/clean_profile/wsay/lockgroup/unlockgroup/leave/setusername/status_off/unmuteall/repin/delmychat/cleanbots) |
+| ✅ SAFE (خودکار) | 41 (ping/panel/help/id/randnum/getjoins/getlefts/time-series/set 24h/convertdate/MyProfile/calc/mychats/age/sinfo/typing/untyping/getip/newtimer/deltimer/timers/clean_timers/msgid/crypto_on/crypto_off/checksavedelete/serror/checktron/sdigi/sdigip/sdigicomments) |
+| 🛡 GATED (تأیید دستی) | 303 (از این تعداد، ۱۲ دستور پیاده‌سازی واقعی دارند: newtitle/clean_profile/wsay/lockgroup/unlockgroup/leave/setusername/status_off/unmuteall/repin/delmychat/cleanbots) |
 | ⛔ EXCLUDED (حذف‌شده) | 15 |
-| **جمع** | **299** |
+| **جمع** | **359** |
+
+> تاریخ کشف (۱۰ سال خط زمانی): **62 نشریهٔ ثبت‌شده** از کانال رسمی (پست ۱ — June 18, 2016 تا پست ۹۴۰ — June 7, 2026) در `app/discovery/history.py` + جداول `channel_publications` / `publication_commands` / `historical_versions` — فقط پست‌هایی که در این پروژِکت واقعی fetch شده‌اند؛ پست‌های دیگر هنوز مستند نیستند («honest gap»).
+> تاریخ لاگ‌ها: SAFE 41 · GATED 303 · EXCLUDED 15 — هیچ‌کدام تست نشده نیستند.
 
 ### دستورات واقعی AroxSelf اضافه‌شده (اسمتادیق‌ها دیگر در خروج)
 
