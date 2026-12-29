@@ -250,7 +250,8 @@ def panel_keyboard():
              Button.inline("🕒 زمان", b"hub:time")],
             [Button.inline("📊 آمار", b"hub:stats"),
              Button.inline("⛔ حذف‌شده", b"hub:excluded")],
-            [Button.inline("🧪 آزمایش همهٔ ایمن", b"hub:test", style="primary")],
+            [Button.inline("🧪 آزمایش همهٔ ایمن", b"hub:test", style="primary"),
+             Button.inline("✅ بررسی کامل", b"hub:verify")],
             [Button.inline("📌 بستن", b"hub:close", style="danger")],
         ]
     except Exception:

@@ -459,3 +459,87 @@ def test_leave_groups_only():
     assert leave.safety == "GATED"
     assert leave.implemented is True
     assert leave.takes_args is False
+
+
+# -- mechanical completeness: every command is verified, none left out ------
+
+def test_every_command_is_findable_and_classified():
+    """Every command in the catalogue must be findable and have a valid class."""
+    from app.selfbot.commands import ALL_COMMANDS, find_command
+    for c in ALL_COMMANDS:
+        found = find_command(c.triggers[0]) if c.triggers else None
+        # unified lookup on the first trigger
+        assert found is not None and found.id == c.id, (c.id, c.triggers)
+        assert c.safety in ("SAFE", "GATED", "EXCLUDED")
+        assert c.persian_name.strip(), f"{c.id} missing Persian name"
+        assert c.category.strip(), f"{c.id} missing category"
+
+
+def test_every_safe_command_dispatches_and_returns_text():
+    import asyncio
+    from app.selfbot.commands import SAFE_COMMANDS
+    from app.selfbot.runner import SelfbotRunner
+    r = SelfbotRunner(group="", fa=True)
+    async def go():
+        for c in SAFE_COMMANDS:
+            args = ""
+            if c.id == "randnum": args = "100-200"
+            elif c.id == "convertdate": args = "1401/9/11"
+            elif c.id == "calc": args = "2+2"
+            result = await r._dispatch_safe(c, args)
+            assert isinstance(result, str) and result.strip(), (c.id, "empty result")
+    asyncio.run(go())
+
+
+def test_every_gated_command_arms_approval_never_auto_runs():
+    import asyncio
+    from app.selfbot.commands import GATED_COMMANDS
+    from app.selfbot.runner import SelfbotRunner
+    r = SelfbotRunner(group="", fa=True)
+    async def go():
+        for c in GATED_COMMANDS:
+            result = await r._arm_gated(c, "test", None)
+            assert "تأیید" in result, (c.id, result)
+            assert c.id in r._approval_pending, (c.id, "not stored")
+        # the approval stored for a not-implemented stub must not execute
+        result = await r._run_gated("setforcejoin")
+        assert "پیاده‌سازی نشده" in result or "تأیید" in result
+    asyncio.run(go())
+
+
+def test_every_excluded_command_is_always_refused():
+    import asyncio
+    from app.selfbot.commands import EXCLUDED_COMMANDS
+    from app.selfbot.runner import SelfbotRunner
+    r = SelfbotRunner(group="", fa=True)
+    async def go():
+        for c in EXCLUDED_COMMANDS:
+            out = await r.execute(c.triggers[0])
+            assert "حذف" in out or "حذف شده" in out, (c.id, out)
+    asyncio.run(go())
+
+
+def test_help_pages_cover_every_command_verbatim():
+    from app.selfbot.panel import help_pages_texts
+    from app.selfbot.commands import ALL_COMMANDS
+    def norm(s):
+        return "".join(ch for ch in s.lower() if ord(ch) not in (0x200c, 0x200d)).replace(" ", "")
+    text = norm(" ".join(help_pages_texts(True)))
+    for c in ALL_COMMANDS:
+        ok = any(norm(t) in text for t in c.triggers)
+        ok = ok or norm(c.syntax).split("realm")[0] in text
+        ok = ok or norm(c.id) in text
+        assert ok, f"missing from help pages: {c.id}"
+
+
+def test_verify_report_lists_every_category():
+    from app.selfbot.runner import SelfbotRunner
+    from app.selfbot.commands import ALL_COMMANDS, GATED_COMMANDS, EXCLUDED_COMMANDS, SAFE_COMMANDS
+    r = SelfbotRunner(group="", fa=True)
+    out = r._verify_catalogue()
+    names = [c.name for c in GATED_COMMANDS]
+    excluded = [c.name for c in EXCLUDED_COMMANDS]
+    safe = [c.name for c in SAFE_COMMANDS]
+    for n in names + excluded + safe:
+        assert n in out, n
+    assert f"کل: {len(ALL_COMMANDS)}" in out

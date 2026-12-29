@@ -171,6 +171,12 @@ class SelfbotRunner:
             await self._reply(event, help_page(1, fa=self.fa), help_keyboard(1, fa=self.fa))
             return "راهنما در گروه ارسال شد."
 
+        # verify shortcut — full catalogue readiness report
+        if text.lower() in ("verify", "چک", "کنترل", "تأیید کامل", "تایید کامل"):
+            result = self._verify_catalogue()
+            await self._reply(event, result, panel_keyboard())
+            return "بررسی کامل کاتالوگ"
+
         # approval flow: approve/confirm <command-id>
         m = re.match(r"^(approve|confirm|تأیید|تایید|اجرا|اجازه)\s+(\S+)", text, re.IGNORECASE)
         if m:
@@ -307,6 +313,10 @@ class SelfbotRunner:
             result = await self._test_all_safe()
             await self._reply(event, result, panel_keyboard())
             return
+        if data == "hub:verify":
+            await self._answer(event)
+            await self._reply(event, self._verify_catalogue(), panel_keyboard())
+            return
 
         # direct SAFE callback (legacy/backwards compatibility)
         cmd = next((c for c in SAFE_COMMANDS if c.id == data), None)
@@ -398,6 +408,34 @@ class SelfbotRunner:
             await self.client.send_message(self.group, text)
         except Exception as e:
             logger.exception("failed to send to group: %s", e)
+
+    def _verify_catalogue(self) -> str:
+        """Full per-command readiness report — SAFE/GATED/EXCLUDED counts +
+        which commands are real vs documented-only vs excluded."""
+        from app.selfbot.commands import stats, SAFE_COMMANDS, GATED_COMMANDS, EXCLUDED_COMMANDS
+        s = stats()
+        real = [c for c in GATED_COMMANDS if c.implemented]
+        stubs = [c for c in GATED_COMMANDS if not c.implemented]
+        lines = [
+            "✅ <b>بررسی کاتالوگ کامل</b>",
+            "",
+            f"📊 <b>کل: {s['total']} دستور</b> — ✅ SAFE: {s['safe']} | 🛡 GATED: {s['gated']} | ⛔ حذف‌شده: {s['excluded']}",
+            "",
+            "🛡 GATED — واقعی با الگوریتم (با تأیید دکمه اجرا می‌شوند):",
+        ]
+        for c in real:
+            lines.append(f"  • {c.name} ({c.syntax})")
+        lines.append("")
+        lines.append("🛡 GATED — مستند فقط (با تأیید پاسخ «در این نسخه پیاده‌سازی نشده» و بدون عمل):")
+        names = [c.name for c in stubs]
+        lines.append("  " + ", ".join(names))
+        lines.append("")
+        lines.append("⛔ EXCLUDED — هرگز اجرا نمی‌شوند:")
+        lines.append("  " + ", ".join(c.name for c in EXCLUDED_COMMANDS))
+        lines.append("")
+        lines.append("✅ SAFE (همهٔ دستورات خودکار):")
+        lines.append("  " + ", ".join(c.name for c in SAFE_COMMANDS))
+        return "\n".join(lines)
 
     async def _test_all_safe(self) -> str:
         """Run every SAFE command and report per-command results.
