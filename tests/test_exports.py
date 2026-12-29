@@ -58,7 +58,10 @@ def test_export_zip_packages(isolated_db, tmp_path):
         assert "README.txt" in names
         assert "export_full.json" in names
         assert "report.html" in names
+        assert "AGENT_REPLICATION_SPEC.md" in names
         assert "commands.csv" in names
+        assert "menu_states.csv" in names
+        assert "menu_edges.csv" in names
 
 
 def test_export_contains_no_secrets(isolated_db, tmp_path):

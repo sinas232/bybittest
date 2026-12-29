@@ -1,8 +1,8 @@
-"""Recursive, evidence-first crawler for inline selfbot menus.
+"""Stateful recursive crawler for inline selfbot menus.
 
-Every callback branch is replayed from the root command so sibling branches
-are not lost when a message is edited in place. URL/payment/destructive
-buttons are documented but never activated automatically.
+It prefers the menu's own Back button and reversible same-layout toggles. The
+root command is replayed only when navigation cannot restore the parent. This
+keeps traffic low while preserving every observed state and transition.
 """
 from __future__ import annotations
 
@@ -13,26 +13,25 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import select
 
 from app.analyzer.extraction import extract_message
 from app.archive.response import archive_message
 from app.database import crud
-from app.database.base import (
-    AuditRun, MenuCrawlEdge, MenuCrawlState,
-)
+from app.database.base import AuditRun, MenuCrawlEdge, MenuCrawlState
 from app.database.session import get_session
 
 logger = logging.getLogger(__name__)
 
 _BLOCKED_LABEL = re.compile(
-    r"(خرید|پرداخت|کارت|فاکتور|حذف|پاکسازی|خروج|بن|مسدود|ریپورت|"
-    r"اتک|حمله|دشمن|اسپم|جوین|عضویت|تأیید همه|accept all|delete|"
-    r"remove|ban|report|attack|payment|buy|logout|revoke)",
-    re.I,
+    r"(خرید|پرداخت|کارت|فاکتور|حذف حساب|پاکسازی کامل|خروج از حساب|بن|"
+    r"ریپورت|اتک|حمله|دشمن|اسپم|تأیید همه|accept all|delete account|"
+    r"ban|report|attack|payment|buy|logout|revoke)", re.I,
 )
+_BACK_LABEL = re.compile(r"(^|\s)(بازگشت|برگشت|قبلی|back|return|previous)(\s|$)", re.I)
+_STATE_MARKERS = re.compile(r"[\s()（）\[\]]*(?:✔️|✅|✖️|❌|☑️|🔘|⚪|🟢|🔴|on|off)[\s()（）\[\]]*", re.I)
 
 
 @dataclass(slots=True)
@@ -43,6 +42,8 @@ class CrawlResult:
     clicked: int
     blocked: int
     failed: int
+    back_restores: int = 0
+    replay_fallbacks: int = 0
 
 
 def _json(value) -> str:
@@ -58,8 +59,26 @@ def state_key(snapshot: dict) -> str:
     return hashlib.sha256(_json(stable).encode("utf-8")).hexdigest()
 
 
+def _normalized_label(text: str) -> str:
+    return " ".join(_STATE_MARKERS.sub(" ", text or "").split()).casefold()
+
+
+def layout_key(snapshot: dict) -> str:
+    """Identity of a page layout, ignoring on/off/checkmark state changes."""
+    keyboard = snapshot.get("keyboard", {})
+    buttons = [{
+        "row": b.get("row"), "column": b.get("column"),
+        "text": _normalized_label(str(b.get("text", ""))),
+        "type": b.get("type"), "style": b.get("style", ""),
+    } for b in keyboard.get("flat", [])]
+    # The first line usually identifies the page while later lines may contain
+    # volatile status values.
+    title = (snapshot.get("text") or "").strip().splitlines()[:1]
+    payload = {"title": title, "buttons": buttons}
+    return hashlib.sha256(_json(payload).encode("utf-8")).hexdigest()
+
+
 def button_policy(button: dict) -> tuple[bool, str]:
-    """Return (may_click, reason); discovery is retained either way."""
     kind = (button.get("type") or "other").lower()
     label = button.get("text") or ""
     if kind in {"url", "webapp", "switch_inline", "userbot"}:
@@ -71,11 +90,48 @@ def button_policy(button: dict) -> tuple[bool, str]:
     return True, "CALLBACK"
 
 
+def transition_analysis(source: dict, destination: dict | None, button: dict,
+                        restore_method: str = "") -> dict:
+    """Agent-ready semantic description derived only from observed evidence."""
+    source_text = source.get("text", "") or ""
+    destination = destination or {}
+    dest_text = destination.get("text", "") or ""
+    same_layout = bool(destination) and layout_key(source) == layout_key(destination)
+    same_state = bool(destination) and state_key(source) == state_key(destination)
+    return {
+        "activation": {
+            "action": "click_callback" if button.get("type") == "callback" else "open_external",
+            "row": button.get("row", 0),
+            "column": button.get("column", 0),
+            "label": button.get("text", ""),
+            "callback_data": button.get("data_ref", ""),
+        },
+        "presentation": {
+            "button_style": button.get("style", "default/unspecified"),
+            "text_length": button.get("text_length", len(str(button.get("text", "")))),
+            "ordering": f"row {button.get('row', 0)}, column {button.get('column', 0)}",
+            "pixel_size": "client-rendered; not exposed by Telegram MTProto",
+            "rgb_color": "not exposed; semantic style retained when Telegram provides it",
+        },
+        "effect": {
+            "kind": "no_change" if same_state else ("toggle_or_setting" if same_layout else "navigate"),
+            "source_first_line": source_text.splitlines()[0] if source_text else "",
+            "destination_first_line": dest_text.splitlines()[0] if dest_text else "",
+            "text_changed": source_text != dest_text,
+            "keyboard_changed": source.get("keyboard", {}) != destination.get("keyboard", {}),
+            "same_layout": same_layout,
+            "restore_method": restore_method,
+        },
+    }
+
+
 class MenuCrawler:
     def __init__(self, service):
         self.service = service
         self.client = service.client
         self.settings = service.settings
+        self.back_restores = 0
+        self.replay_fallbacks = 0
 
     async def _wait_state(self, peer, message_id: int, *, baseline: str = "",
                           timeout: float = 12.0):
@@ -88,6 +144,7 @@ class MenuCrawler:
             candidates = [current] if current else []
             recent = await self.client.get_messages(peer, limit=10, min_id=max(0, message_id - 1))
             candidates.extend(list(recent or []))
+            per_poll: dict[str, tuple] = {}
             for msg in candidates:
                 if not msg:
                     continue
@@ -97,16 +154,15 @@ class MenuCrawler:
                 if mid != message_id and mid < message_id and reply != message_id:
                     continue
                 key = state_key(snap)
-                changed = key != baseline
-                if changed:
-                    best = (msg, snap, key)
-                    if key == last_key:
-                        stable_count += 1
-                    else:
-                        last_key = key
-                        stable_count = 1
-                    if stable_count >= 2:
-                        return best
+                if key != baseline:
+                    per_poll[key] = (msg, snap, key)
+            if per_poll:
+                best = list(per_poll.values())[-1]
+                key = best[2]
+                stable_count = stable_count + 1 if key == last_key else 1
+                last_key = key
+                if stable_count >= 2:
+                    return best
             await asyncio.sleep(max(0.2, float(self.settings.audit_poll_interval)))
         return best
 
@@ -117,42 +173,71 @@ class MenuCrawler:
             peer, int(sent.id), baseline=state_key(initial),
             timeout=max(4.0, float(self.settings.audit_observe_seconds)),
         )
-        if result is None:
-            # Preserve the command itself as evidence even when no menu opens.
-            return sent, initial
-        message, snapshot, _key = result
-        return message, snapshot
+        return (result[0], result[1]) if result else (sent, initial)
 
     async def _click(self, peer, message, snapshot: dict, row: int, column: int):
         buttons = getattr(message, "buttons", None)
         if not buttons:
-            # Refetching populates Telethon's MessageButton wrappers.
             message = await self.client.get_messages(peer, ids=int(message.id))
             buttons = getattr(message, "buttons", None)
         if not buttons or row >= len(buttons) or column >= len(buttons[row]):
             raise RuntimeError(f"button [{row},{column}] no longer exists")
-        wrapper = buttons[row][column]
         baseline = state_key(snapshot)
-        await wrapper.click()
+        await buttons[row][column].click()
         result = await self._wait_state(
             peer, int(message.id), baseline=baseline,
             timeout=max(4.0, float(self.settings.audit_observe_seconds)),
         )
         if result is None:
             raise RuntimeError("callback produced no observable state change")
-        next_message, next_snapshot, _key = result
-        return next_message, next_snapshot
+        return result[0], result[1]
 
     async def _replay(self, peer, command: str, path: tuple[tuple[int, int], ...]):
+        self.replay_fallbacks += 1
         message, snapshot = await self._start_root(peer, command)
         for row, column in path:
             message, snapshot = await self._click(peer, message, snapshot, row, column)
-            await asyncio.sleep(max(0.2, float(self.settings.audit_command_delay) / 2))
+            await asyncio.sleep(max(0.15, float(self.settings.audit_command_delay) / 4))
         return message, snapshot
 
+    async def _restore_parent(self, peer, command: str, parent_path,
+                              parent_snapshot: dict, child_message, child_snapshot,
+                              original_step: tuple[int, int]):
+        parent_layout = layout_key(parent_snapshot)
+        child_buttons = child_snapshot.get("keyboard", {}).get("flat", [])
+
+        # Preferred: use the UI's own explicit Back button.
+        for button in child_buttons:
+            if button.get("type") == "callback" and _BACK_LABEL.search(button.get("text", "")):
+                try:
+                    msg, snap = await self._click(
+                        peer, child_message, child_snapshot,
+                        int(button.get("row", 0)), int(button.get("column", 0)),
+                    )
+                    if layout_key(snap) == parent_layout:
+                        self.back_restores += 1
+                        return msg, snap, "back_button"
+                except Exception:
+                    pass
+
+        # A same-layout state is usually an on/off selector; clicking the same
+        # button again reverts it without reopening the panel.
+        if layout_key(child_snapshot) == parent_layout:
+            try:
+                msg, snap = await self._click(
+                    peer, child_message, child_snapshot, *original_step,
+                )
+                if layout_key(snap) == parent_layout:
+                    return msg, snap, "toggle_revert"
+            except Exception:
+                pass
+
+        # Last resort only: reopen root and replay the path.
+        msg, snap = await self._replay(peer, command, parent_path)
+        return msg, snap, "root_replay"
+
     @staticmethod
-    def _store_state(run_id: int, snapshot: dict, depth: int,
-                     path: tuple[tuple[int, int], ...]) -> MenuCrawlState:
+    def _store_state(run_id: int, snapshot: dict, depth: int, path) -> tuple[MenuCrawlState, bool]:
         key = state_key(snapshot)
         keyboard = snapshot.get("keyboard", {})
         title = (snapshot.get("text") or "").strip().splitlines()[0][:256] or f"menu-{key[:8]}"
@@ -162,7 +247,7 @@ class MenuCrawler:
                 MenuCrawlState.state_key == key,
             )).scalar_one_or_none()
             if existing:
-                return existing
+                return existing, False
             row = MenuCrawlState(
                 run_id=run_id, state_key=key, title=title,
                 text=snapshot.get("text", ""), depth=depth,
@@ -172,11 +257,17 @@ class MenuCrawler:
             db.add(row)
             db.commit()
             db.refresh(row)
-            return row
+            return row, True
 
     @staticmethod
     def _store_edge(run_id: int, from_id: int, button: dict, status: str,
-                    to_id: int | None = None, error: str = "") -> None:
+                    to_id: int | None = None, analysis: dict | None = None,
+                    error: str = "") -> None:
+        # analysis is embedded in error_info as structured JSON only for
+        # successful rows too, avoiding a schema break on existing SQLite DBs.
+        evidence = {"analysis": analysis or {}}
+        if error:
+            evidence["error"] = error
         with get_session() as db:
             db.add(MenuCrawlEdge(
                 run_id=run_id, from_state_id=from_id, to_state_id=to_id,
@@ -185,7 +276,7 @@ class MenuCrawler:
                 label=str(button.get("text", ""))[:256],
                 button_type=str(button.get("type", "other"))[:32],
                 data_ref=str(button.get("data_ref", ""))[:512],
-                status=status, error_info=error,
+                status=status, error_info=_json(evidence),
             ))
             db.commit()
 
@@ -202,93 +293,106 @@ class MenuCrawler:
             run = AuditRun(
                 run_type="menu_crawl", status="RUNNING", target_id=target.id,
                 requested_by=requested_by, started_at=datetime.utcnow(),
-                options_json=_json({
-                    "root_command": root_command,
-                    "max_depth": max_depth, "max_states": max_states,
-                }),
+                options_json=_json({"root_command": root_command, "max_depth": max_depth,
+                                    "max_states": max_states, "navigation": "back-first"}),
             )
             db.add(run)
             db.commit()
             run_id, session_id = run.id, session.id
 
-        states = edges = clicked = blocked = failed = 0
-        seen: dict[str, int] = {}
-        queued: set[tuple[tuple[int, int], ...]] = {()}
-        queue: list[tuple[tuple[int, int], ...]] = [()]
-        try:
-            while queue and states < max_states:
-                path = queue.pop(0)
-                message, snapshot = await self._replay(peer, root_command, path)
-                key = state_key(snapshot)
-                node = self._store_state(run_id, snapshot, len(path), path)
-                if key not in seen:
-                    seen[key] = node.id
-                    states += 1
-                    with get_session() as db:
-                        archive_message(db, session_id, "account", snapshot)
-                buttons = snapshot.get("keyboard", {}).get("flat", [])
-                if len(path) >= max_depth:
-                    for button in buttons:
-                        self._store_edge(run_id, node.id, button, "MAX_DEPTH")
-                        edges += 1
+        counters = {"states": 0, "edges": 0, "clicked": 0, "blocked": 0, "failed": 0}
+        expanded_layouts: set[str] = set()
+
+        async def record_state(message, snapshot, depth, path):
+            await self.service.enrich_media(message, snapshot, f"menu-run-{run_id}")
+            node, created = self._store_state(run_id, snapshot, depth, path)
+            if created:
+                counters["states"] += 1
+                with get_session() as db:
+                    archive_message(db, session_id, "account", snapshot)
+            return node
+
+        async def explore(message, snapshot, path, depth):
+            node = await record_state(message, snapshot, depth, path)
+            current_layout = layout_key(snapshot)
+            if current_layout in expanded_layouts or depth >= max_depth or counters["states"] >= max_states:
+                return message, snapshot
+            expanded_layouts.add(current_layout)
+            original_buttons = list(snapshot.get("keyboard", {}).get("flat", []))
+            current_message, current_snapshot = message, snapshot
+
+            for button in original_buttons:
+                if counters["states"] >= max_states:
+                    break
+                counters["edges"] += 1
+                may_click, policy = button_policy(button)
+                if not may_click:
+                    counters["blocked"] += 1
+                    self._store_edge(
+                        run_id, node.id, button, policy,
+                        analysis=transition_analysis(snapshot, None, button),
+                    )
                     continue
+                step = (int(button.get("row", 0)), int(button.get("column", 0)))
+                try:
+                    child_message, child_snapshot = await self._click(
+                        peer, current_message, current_snapshot, *step,
+                    )
+                    counters["clicked"] += 1
+                    child = await record_state(child_message, child_snapshot, depth + 1, path + (step,))
+                    analysis = transition_analysis(snapshot, child_snapshot, button)
 
-                for button in buttons:
-                    edges += 1
-                    may_click, policy = button_policy(button)
-                    if not may_click:
-                        blocked += 1
-                        self._store_edge(run_id, node.id, button, policy)
-                        continue
-                    step = (int(button.get("row", 0)), int(button.get("column", 0)))
-                    child_path = path + (step,)
-                    try:
-                        # Replay for every edge because a callback commonly
-                        # edits the current message and destroys sibling state.
-                        branch_message, branch_snapshot = await self._replay(peer, root_command, path)
-                        _next_message, next_snapshot = await self._click(
-                            peer, branch_message, branch_snapshot, *step,
+                    # Expand genuinely new page layouts. Toggle variants are
+                    # recorded but not recursively exploded.
+                    if layout_key(child_snapshot) != current_layout:
+                        child_message, child_snapshot = await explore(
+                            child_message, child_snapshot, path + (step,), depth + 1,
                         )
-                        clicked += 1
-                        child = self._store_state(run_id, next_snapshot, len(child_path), child_path)
-                        child_key = state_key(next_snapshot)
-                        self._store_edge(run_id, node.id, button, "CLICKED", child.id)
-                        if child_key not in seen and child_path not in queued and len(seen) < max_states:
-                            queued.add(child_path)
-                            queue.append(child_path)
-                        with get_session() as db:
-                            archive_message(db, session_id, "account", next_snapshot)
-                    except Exception as exc:
-                        failed += 1
-                        self._store_edge(
-                            run_id, node.id, button, "CLICK_FAILED",
-                            error=f"{type(exc).__name__}: {exc}",
-                        )
-                    if progress:
-                        await progress(states, edges, button.get("text", ""))
-                    await asyncio.sleep(max(0.2, float(self.settings.audit_command_delay)))
 
+                    current_message, current_snapshot, restore = await self._restore_parent(
+                        peer, root_command, path, snapshot,
+                        child_message, child_snapshot, step,
+                    )
+                    analysis["effect"]["restore_method"] = restore
+                    self._store_edge(run_id, node.id, button, "CLICKED", child.id, analysis)
+                except Exception as exc:
+                    counters["failed"] += 1
+                    self._store_edge(
+                        run_id, node.id, button, "CLICK_FAILED",
+                        analysis=transition_analysis(snapshot, None, button),
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                    current_message, current_snapshot = await self._replay(peer, root_command, path)
+                if progress:
+                    await progress(counters["states"], counters["edges"], button.get("text", ""))
+                await asyncio.sleep(max(0.15, float(self.settings.audit_command_delay) / 3))
+            return current_message, current_snapshot
+
+        try:
+            root_message, root_snapshot = await self._start_root(peer, root_command)
+            await explore(root_message, root_snapshot, (), 0)
             with get_session() as db:
                 run = db.get(AuditRun, run_id)
                 run.status = "COMPLETED"
-                run.total_items = edges
-                run.completed_items = edges
-                run.succeeded_items = clicked
-                run.failed_items = failed
-                run.skipped_items = blocked
-                run.summary_json = _json({
-                    "states": states, "edges": edges, "clicked": clicked,
-                    "blocked": blocked, "failed": failed,
-                })
+                run.total_items = counters["edges"]
+                run.completed_items = counters["edges"]
+                run.succeeded_items = counters["clicked"]
+                run.failed_items = counters["failed"]
+                run.skipped_items = counters["blocked"]
+                run.summary_json = _json({**counters, "back_restores": self.back_restores,
+                                          "replay_fallbacks": self.replay_fallbacks})
                 run.finished_at = datetime.utcnow()
-                crud.close_session(db, session_id, f"menu crawl #{run_id}: {states} states")
+                crud.close_session(db, session_id, f"menu crawl #{run_id}: {counters['states']} states")
                 db.commit()
-            return CrawlResult(run_id, states, edges, clicked, blocked, failed)
-        except Exception as exc:
+            return CrawlResult(run_id, **counters, back_restores=self.back_restores,
+                               replay_fallbacks=self.replay_fallbacks)
+        except BaseException as exc:
             with get_session() as db:
                 run = db.get(AuditRun, run_id)
-                run.status = "FAILED"
+                run.status = "INTERRUPTED" if isinstance(exc, (KeyboardInterrupt, asyncio.CancelledError)) else "FAILED"
                 run.error_info = f"{type(exc).__name__}: {exc}"
+                run.summary_json = _json({**counters, "back_restores": self.back_restores,
+                                          "replay_fallbacks": self.replay_fallbacks})
                 run.finished_at = datetime.utcnow()
                 crud.close_session(db, session_id, run.error_info)
                 db.commit()

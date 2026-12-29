@@ -117,6 +117,18 @@ def _flatten_buttons(buttons, row: int = 0) -> list:
                     entry["type"] = "userbot"
                 else:
                     entry["type"] = "other"
+                # Telegram clients determine actual pixel dimensions. MTProto
+                # exposes row/column and, on newer button constructors, a
+                # semantic style (default/primary/success/danger). Preserve it
+                # when available rather than inventing RGB values.
+                style = _get(btn, "style", None) or _get(inner, "style", None)
+                if style is not None:
+                    entry["style"] = getattr(style, "name", None) or str(style)
+                entry["text_length"] = len(str(entry["text"] or ""))
+                entry["requires_password"] = bool(
+                    _get(btn, "requires_password", False)
+                    or _get(inner, "requires_password", False)
+                )
                 out.append(entry)
             idx += 1
     except Exception:

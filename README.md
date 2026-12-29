@@ -25,7 +25,9 @@
 - اسکن زنده تمام پست‌های قابل‌دسترسی `@AroxSelf` در بازهٔ ۲۰۱۶ تا ۲۰۲۶؛
 - استخراج و به‌روزرسانی کاتالوگ دستورات از متن واقعی کانال؛
 - ارسال یک دستور دقیق با همان حساب و مشاهدهٔ bounded آن؛
-- ثبت تمام stateهای پیام (قبل/بعد از edit)، reply، پیام جدید، entity، keyboard، callback payload، media metadata، reaction و latency؛
+- ثبت تمام stateهای پیام (قبل/بعد از edit)، reply، پیام جدید، entity، keyboard، callback payload، style معنایی، ترتیب row/column، reaction و latency؛
+- خزش stateful منوها با اولویت دکمه بازگشت، بازگردانی toggle و replay ریشه فقط به‌عنوان fallback؛
+- دانلود فایل واقعی رسانه‌های پاسخ و تولید `AGENT_REPLICATION_SPEC.md` برای پیاده‌سازی توسط ایجنت؛
 - تست ترتیبی خودکار فقط برای دستورات `SAFE` و بدون آرگومان؛
 - تست تکی دستورات تغییردهنده فقط با اقدام صریح مدیر؛
 - خروجی JSON/HTML/CSV/ZIP شامل runها، probeها، snapshotها و تاریخ کانال؛

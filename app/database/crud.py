@@ -274,9 +274,11 @@ def add_menu_relationship(db: Session, from_menu_id: int, to_menu_id: int,
 
 # ---- media / logs / exports -----------------------------------------------
 def add_media(db: Session, message_id: int, media_type: str, file_id: str = "",
-              size_bytes: int = 0, dimensions: str = "", caption: str = "") -> MediaFiles:
+              size_bytes: int = 0, dimensions: str = "", caption: str = "",
+              stored_path: str = "") -> MediaFiles:
     m = MediaFiles(message_id=message_id, media_type=media_type, file_id=file_id,
-                   size_bytes=size_bytes, dimensions=dimensions, caption=caption)
+                   size_bytes=size_bytes, dimensions=dimensions, caption=caption,
+                   stored_path=stored_path)
     db.add(m)
     db.commit()
     db.refresh(m)

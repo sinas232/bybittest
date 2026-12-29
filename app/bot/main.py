@@ -503,6 +503,7 @@ def create_dispatcher(rate_limiter: RateLimiter | None = None):
                     f"✅ خزش منو #{result.run_id} کامل شد\n"
                     f"صفحه‌ها: {result.states}\nدکمه‌ها: {result.edges}\n"
                     f"کلیک‌شده: {result.clicked}\nثبت بدون کلیک: {result.blocked}\n"
+                    f"بازگشت با دکمه: {result.back_restores}\nبازپخش ریشه: {result.replay_fallbacks}\n"
                     f"خطا: {result.failed}"
                 )
             except Exception as exc:

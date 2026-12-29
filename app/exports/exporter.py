@@ -14,9 +14,11 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
+from sqlalchemy import select
+
 from app.database import crud
 from app.database.base import (
-    Messages, KeyboardButtons, CommandTests, SystemLogs,
+    Messages, KeyboardButtons, CommandTests, SystemLogs, MediaFiles,
     AuditTarget, AuditRun, AuditProbe, ChannelPublication,
     MenuCrawlState, MenuCrawlEdge,
 )
@@ -121,14 +123,21 @@ def _export_payload(db) -> dict:
         "snapshot": json.loads(row.snapshot_json or "{}"),
         "buttons": json.loads(row.buttons_json or "[]"),
     } for row in db.execute(select(MenuCrawlState)).scalars().all()]
-    menu_edges = [{
-        "id": row.id, "run_id": row.run_id,
-        "from_state_id": row.from_state_id, "to_state_id": row.to_state_id,
-        "row": row.row_index, "column": row.column_index,
-        "label": row.label, "button_type": row.button_type,
-        "data_ref": row.data_ref, "status": row.status,
-        "error": row.error_info,
-    } for row in db.execute(select(MenuCrawlEdge)).scalars().all()]
+    menu_edges = []
+    for row in db.execute(select(MenuCrawlEdge)).scalars().all():
+        try:
+            evidence = json.loads(row.error_info or "{}")
+        except Exception:
+            evidence = {"error": row.error_info}
+        menu_edges.append({
+            "id": row.id, "run_id": row.run_id,
+            "from_state_id": row.from_state_id, "to_state_id": row.to_state_id,
+            "row": row.row_index, "column": row.column_index,
+            "label": row.label, "button_type": row.button_type,
+            "data_ref": row.data_ref, "status": row.status,
+            "analysis": evidence.get("analysis", {}),
+            "error": evidence.get("error", ""),
+        })
 
     return {
         "exported_at": datetime.utcnow().isoformat(),
@@ -215,7 +224,7 @@ def export_csv(db=None, target_dir: Path | None = None) -> dict:
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
             w = csv.writer(f)
             w.writerow(["id", "run_id", "from_state", "to_state", "row", "column",
-                        "label", "type", "data_ref", "status", "error"])
+                        "label", "type", "data_ref", "status", "analysis_and_error_json"])
             for row in db.execute(_sel(MenuCrawlEdge)).scalars().all():
                 w.writerow([row.id, row.run_id, row.from_state_id, row.to_state_id,
                             row.row_index, row.column_index, row.label, row.button_type,
@@ -304,12 +313,26 @@ def export_zip(db=None, target_dir: Path | None = None) -> Path:
         json_path = export_json(db, target_dir)
         csv_paths = export_csv(db, target_dir)
         html_path = export_html(db, target_dir)
+        from app.exports.replication_spec import build_replication_spec
+        spec_path = build_replication_spec(db, target_dir / "AGENT_REPLICATION_SPEC.md")
         zip_path = target_dir / "export_package.zip"
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.write(json_path, "export_full.json")
             zf.write(html_path, "report.html")
+            zf.write(spec_path, "AGENT_REPLICATION_SPEC.md")
             for name, p in csv_paths.items():
                 zf.write(p, f"{name}.csv")
+            # Include exact downloaded response media when available. Paths
+            # are de-duplicated and flattened under media/ with message id.
+            included_media: set[str] = set()
+            for media in db.execute(select(MediaFiles)).scalars().all():
+                if not media.stored_path or media.stored_path in included_media:
+                    continue
+                media_path = Path(media.stored_path)
+                if media_path.is_file():
+                    safe_name = f"{media.message_id}-{media_path.name}"
+                    zf.write(media_path, f"media/{safe_name}")
+                    included_media.add(media.stored_path)
             readme = target_dir / "README.txt"
             readme.write_text(
                 "Telegram Manager Export\n"
@@ -317,7 +340,9 @@ def export_zip(db=None, target_dir: Path | None = None) -> Path:
                 "Contents:\n"
                 "- export_full.json: full structured export\n"
                 "- report.html: human-readable report\n"
-                "- commands.csv / test_results.csv / errors.csv: data sheets\n"
+                "- AGENT_REPLICATION_SPEC.md: implementation-ready menu/command specification\n"
+                "- commands/test/menu CSV files: data sheets and transition graph\n"
+                "- media/: exact downloaded response files when available\n"
                 "- README.txt: this file\n"
                 "\nNOTE: no secrets, sessions, passwords or verification codes are included.\n",
                 encoding="utf-8",

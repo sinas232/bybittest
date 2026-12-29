@@ -132,6 +132,30 @@ class AuditService:
         if self.account:
             await self.account.disconnect()
 
+    async def enrich_media(self, message, snapshot: dict, namespace: str = "audit") -> dict:
+        """Download the exact observed media file and attach its local path."""
+        if not snapshot.get("media") or not self.client:
+            return snapshot
+        media = snapshot["media"]
+        if media.get("stored_path"):
+            return snapshot
+        target_dir = self.settings.data_dir / "media" / namespace
+        target_dir.mkdir(parents=True, exist_ok=True)
+        message_id = int(snapshot.get("message_id") or 0)
+        prefix = target_dir / f"message-{message_id}"
+        try:
+            downloaded = await self.client.download_media(message, file=str(prefix))
+            if downloaded:
+                path = str(downloaded)
+                media["stored_path"] = path
+                try:
+                    media["size_bytes"] = __import__("pathlib").Path(path).stat().st_size
+                except OSError:
+                    pass
+        except Exception as exc:
+            media["download_error"] = f"{type(exc).__name__}: {exc}"
+        return snapshot
+
     async def __aenter__(self):
         await self.connect()
         return self
@@ -385,6 +409,7 @@ class AuditService:
                         continue
                     fingerprints.add(fp)
                     snap["observed_at"] = datetime.now(timezone.utc).isoformat()
+                    await self.enrich_media(message, snap, f"probe-{probe_id}")
                     snapshots.append(snap)
                     with get_session() as db:
                         archive_message(db, session_id, "account", snap)

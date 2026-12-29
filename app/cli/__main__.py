@@ -164,7 +164,8 @@ def cmd_crawl_menus(args) -> int:
             print(
                 f"✅ menu crawl #{result.run_id}: states={result.states} "
                 f"edges={result.edges} clicked={result.clicked} "
-                f"blocked={result.blocked} failed={result.failed}"
+                f"blocked={result.blocked} failed={result.failed} "
+                f"back={result.back_restores} replay={result.replay_fallbacks}"
             )
     _run_async(work())
     return 0
@@ -268,6 +269,9 @@ def main(argv=None):
         print(f"✗ {exc}", file=sys.stderr)
         print("راهنما: python -m app.cli doctor", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print("\n⏸ عملیات توسط کاربر متوقف شد؛ پیشرفت ثبت‌شده حفظ شد.", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

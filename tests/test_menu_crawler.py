@@ -1,5 +1,7 @@
 """Recursive menu crawler policy and state identity tests."""
-from app.audit.menu_crawler import button_policy, state_key
+from app.audit.menu_crawler import (
+    button_policy, state_key, layout_key, transition_analysis,
+)
 
 
 def test_callback_navigation_is_clickable():
@@ -27,3 +29,19 @@ def test_state_key_ignores_message_id_but_tracks_keyboard():
     assert state_key(base) == state_key(other_message)
     changed = dict(base, keyboard={"rows": [[{"text": "B", "type": "callback"}]]})
     assert state_key(base) != state_key(changed)
+
+
+def test_layout_key_collapses_toggle_markers_but_state_keeps_them():
+    before = {
+        "text": "تنظیمات", "media": None,
+        "keyboard": {"flat": [{"row": 0, "column": 0, "text": "مدرن (✖️)", "type": "callback"}]},
+    }
+    after = {
+        "text": "تنظیمات", "media": None,
+        "keyboard": {"flat": [{"row": 0, "column": 0, "text": "مدرن (✔️)", "type": "callback"}]},
+    }
+    assert state_key(before) != state_key(after)
+    assert layout_key(before) == layout_key(after)
+    analysis = transition_analysis(before, after, before["keyboard"]["flat"][0])
+    assert analysis["effect"]["kind"] == "toggle_or_setting"
+    assert analysis["presentation"]["ordering"] == "row 0, column 0"

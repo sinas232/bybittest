@@ -50,6 +50,7 @@ def archive_message(db, session_id, source: str, snapshot: dict) -> dict:
             size_bytes=media.get("size_bytes", 0) or 0,
             dimensions=media.get("dimensions", "") or "",
             caption=media.get("caption", "") or "",
+            stored_path=media.get("stored_path", "") or "",
         )
 
     return {
