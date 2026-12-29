@@ -1,0 +1,39 @@
+# Secrets & sessions
+.env
+*.session
+*.session-journal
+secrets/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Data directory (session storage, uploads) — keep the dir, ignore contents
+data/*
+!data/.gitkeep
+
+# Logs & exports
+logs/
+exports/*
+media/*
+!media/.gitkeep
+!logs/.gitkeep
+!exports/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

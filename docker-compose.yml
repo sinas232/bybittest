@@ -1,0 +1,47 @@
+version: "3.8"
+
+services:
+  app:
+    build: .
+    container_name: telegram-manager
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_DATA_DIR: /app/data
+      LOG_LEVEL: INFO
+    volumes:
+      - app_data:/app/data
+      - app_logs:/app/logs
+    # Do NOT publish the management bot over public ports;
+    # the management interface is a Telegram bot, not a web service.
+    # The optional internal API is only exposed on localhost.
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - postgres
+    healthcheck:
+      test: ["CMD", "python", "-c", "import app.cli"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: telegram-manager-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: telegram_manager
+      POSTGRES_PASSWORD: change-me-in-production
+      POSTGRES_DB: telegram_manager
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U telegram_manager -d telegram_manager"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  app_data:
+  app_logs:
+  pg_data:
