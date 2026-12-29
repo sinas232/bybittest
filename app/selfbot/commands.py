@@ -267,6 +267,77 @@ async def cmd_newtitle(ctx: CommandContext, args: str) -> str:
     return "✅ عنوان تنظیم شد."
 
 
+
+
+def _lock_permissions():
+    """Restrictions to lock the group (everyone except admins)."""
+    return dict(
+        view_messages=True,
+        send_messages=False,
+        send_media=False,
+        send_stickers=False,
+        send_gifs=False,
+        send_games=False,
+        send_inline=False,
+        embed_link_previews=False,
+        send_polls=False,
+        change_info=False,
+        invite_users=False,
+        pin_messages=False,
+    )
+
+
+def _unlock_permissions():
+    return dict(
+        view_messages=True,
+        send_messages=True,
+        send_media=True,
+        send_stickers=True,
+        send_gifs=True,
+        send_games=True,
+        send_inline=True,
+        embed_link_previews=True,
+        send_polls=True,
+        change_info=True,
+        invite_users=True,
+        pin_messages=True,
+    )
+
+
+async def cmd_lock_group(ctx: CommandContext, args: str) -> str:
+    client = getattr(ctx, "client", None)
+    group = getattr(ctx, "group", None)
+    if client is None or group is None:
+        return "⚠️ اتصال گروه ثبت نشده است."
+    try:
+        await client.edit_permissions(group, None, **_lock_permissions())
+    except Exception as e:
+        return f"⚠️ خطا در قفل گروه: {e}"
+    try:
+        perms = await client.get_permissions(group)
+        send_ok = getattr(perms, "send_messages", None)
+        state = "قفل شد" if send_ok is False else "قفل اعمال شد"
+    except Exception:
+        state = "قفل اعمال شد"
+    return (
+        f"🔒 گروه {state}.\n"
+        "فقط ادمین‌ها می‌توانند پیام/رسانه پین بفرستند.\n"
+        "برای بازگشایی: <code>unlockgroup</code>"
+    )
+
+
+async def cmd_unlock_group(ctx: CommandContext, args: str) -> str:
+    client = getattr(ctx, "client", None)
+    group = getattr(ctx, "group", None)
+    if client is None or group is None:
+        return "⚠️ اتصال گروه ثبت نشده است."
+    try:
+        await client.edit_permissions(group, None, **_unlock_permissions())
+    except Exception as e:
+        return f"⚠️ خطا در بازگشایی گروه: {e}"
+    return "🔓 گروه بازگشایی شد. همه می‌توانند پیام بفرستند."
+
+
 async def cmd_getlefts(ctx: CommandContext, args: str) -> str:
     if not ctx.last_leaves:
         return ("👋 هنوز خروج تازه‌ای شناسایی نشده است." if ctx.fa
@@ -367,6 +438,12 @@ GATED_COMMANDS: list[Command] = [
     _cmd("wsay", "wsay", "Say", "بگو/بیانو", "Messages", GATED, cmd_wsay,
          "ارسال متن در گروه (با تأیید)", verified=True,
          notes="ارسال پیام در گروه — نیاز به تأیید دستی", takes_args=True),
+    _cmd("lockgroup", "lockgroup", "Lock group", "قفل گروه", "Group", GATED, cmd_lock_group,
+         "قفل کردن گروه (فقط ادمین) — نیاز به تأیید دستی", verified=False,
+         notes="قفل گروه: قفل همه برای همهٔ غیر ادمین‌ها — فقط ادمین‌ها می‌توانند ارسال کنند"),
+    _cmd("unlockgroup", "unlockgroup", "Unlock group", "بازگشایی گروه", "Group", GATED, cmd_unlock_group,
+         "بازگشایی گروه (فقط ادمین) — نیاز به تأیید دستی", verified=False,
+         notes="بازگشایی گروه: همه می‌توانند پیام بفرستند"),
     _cmd("deltitle", "Deltitle", "Delete title", "حذف عنوان", "Profile", GATED, _gated,
          "حذف عنوان پروفایل", verified=False, notes="حذف داده پروفایل — نیاز به تأیید دستی", implemented=False),
     _cmd("titles", "Titles", "List titles", "عناوین", "Profile", GATED, _gated,
@@ -439,7 +516,7 @@ GATED_COMMANDS: list[Command] = [
          "تنظیم ذخیره ویرایش ریلم", verified=False, implemented=False),
     _cmd("antilogin", "set antilogin realm", "Set antilogin realm", "انتی لاگین ریلم", "Account", GATED, _gated,
          "تنظیم انتی لاگین ریلم", verified=False, implemented=False),
-    _cmd("forcejoinsave", "set forcejoinsave realm", "Set forcejoin save realm", "ذخیره عضویت اجباری ریلم", "Group", GATED, _gated,
+    _cmd("set_forcejoinsave", "set forcejoinsave realm", "Set forcejoin save realm", "ذخیره عضویت اجباری ریلم", "Group", GATED, _gated,
          "تنظیم ذخیره عضویت اجباری ریلم", verified=False, implemented=False),
     _cmd("trmode", "set trmode realm", "Set translate mode realm", "حالت ترجمه ریلم", "Automation", GATED, _gated,
          "تنظیم حالت ترجمه ریلم", verified=False, implemented=False),

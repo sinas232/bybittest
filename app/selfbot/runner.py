@@ -1,17 +1,18 @@
-"""Telethon runner — connects the authorized MTProto account and responds in
-the authorized private group only.
+"""Telethon runner — Linear + Inline (the AroxSelf copy).
+
+Architecture (modeled on https://github.com/MhdiTaheri/TelegramSelf):
+  * Linear  = NewMessage command handlers (commands typed in the authorized group).
+  * Inline  = interactive inline-keyboard glass menus — hub / help (4 pages) /
+             approval — that the SAME account sends or edits.
 
 Safety contract:
   * Never connects outside the authorized group.
   * Only responds to messages sent by the authorized account itself.
   * SAFE commands auto-run (read-only). GATED commands require the admin's
-    explicit approval in-group (inline Approve button or `approve <id>`) —
-    never auto-run. EXCLUDED commands are never executed.
-  * Respects Telegram flood limits — FloodWait sleeps are honored, never
-    bypassed.
-  * Every response is a single message in the authorized group.
-  * Admin-initiated commands (from the management bot) use the exact same
-    dispatch path as in-group commands — everything happens in the group.
+    explicit approval — shown as glass buttons — never auto-run.
+  * EXCLUDED commands are never executed.
+  * FloodWait is honored, never bypassed.
+  * All replies go to the authorized group via the same account.
 """
 from __future__ import annotations
 
@@ -26,7 +27,10 @@ from app.selfbot.commands import (
     Command, CommandContext, SAFE_COMMANDS, GATED_COMMANDS, EXCLUDED_COMMANDS,
     find_command, find_command_args, SAFE, GATED, EXCLUDED,
 )
-from app.selfbot.panel import panel_text, panel_keyboard, approval_keyboard
+from app.selfbot.panel import (
+    panel_text, panel_keyboard, approval_keyboard, help_page, help_keyboard,
+    gated_notice, excluded_notice, HELP_PAGES,
+)
 from app.mtproto.client import TelegramAccountClient
 
 logger = logging.getLogger(__name__)
@@ -142,10 +146,10 @@ class SelfbotRunner:
             return False
         return event.sender_id == self.own_user_id
 
-    # -- unified dispatch ----------------------------------------------------
+    # -- Linear dispatch ----------------------------------------------------
 
     async def execute(self, text: str, event=None) -> str:
-        """Dispatch a command text. Sends the result to the group and returns it.
+        """Dispatch a command text. Returns the result text; sends/edits the reply.
 
         Safe for two callers:
           * group listener (event is set), and
@@ -153,47 +157,82 @@ class SelfbotRunner:
         """
         text = (text or "").strip()
         if not text:
-            return "⚠️ دستور خالی است."
+            result = "⚠️ دستور خالی است."
+            await self._reply(event, result, panel_keyboard())
+            return result
 
         # panel shortcut
-        if text.lower() in ("panel", "پنل"):
-            await self._send_to_group(panel_text(fa=self.fa), buttons=panel_keyboard())
+        if text.lower() in ("panel", "پنل", "پنل AROX"):
+            await self._reply(event, panel_text(fa=self.fa), panel_keyboard())
             return "پنل در گروه ارسال شد."
+
+        # help shortcut
+        if text.lower() in ("help", "راهنما", "راهنمای پنل"):
+            await self._reply(event, help_page(1, fa=self.fa), help_keyboard(1, fa=self.fa))
+            return "راهنما در گروه ارسال شد."
 
         # approval flow: approve/confirm <command-id>
         m = re.match(r"^(approve|confirm|تأیید|تایید|اجرا|اجازه)\s+(\S+)", text, re.IGNORECASE)
         if m:
             cmd_id = m.group(2).strip().lower()
             result = await self._run_gated(cmd_id)
-            await self._send_to_group(result)
+            await self._reply(event, result, panel_keyboard())
             return result
 
         cmd, args = find_command_args(text)
         if cmd is None:
             result = f"⚠️ دستور شناسایی نشد: <code>{text}</code>"
-            await self._send_to_group(result)
+            await self._reply(event, result, panel_keyboard())
             return result
 
         if cmd.safety == EXCLUDED:
-            result = f"⛔ <b>{cmd.name}</b> — این دستور حذف شده است و اجرا نمی‌شود.\n<i>{cmd.notes[:200]}</i>"
-            await self._send_to_group(result)
+            result = (f"⛔ <b>{cmd.name}</b> — این دستور حذف شده است و اجرا نمی‌شود.\n"
+                      f"<i>{cmd.notes[:200]}</i>")
+            await self._reply(event, result, panel_keyboard())
             return result
 
         if cmd.safety == GATED:
-            self._approval_pending[cmd.id] = (args, event)
-            result = (f"🛡 <b>{cmd.name}</b> — این دستور روی حساب/گروه شما اثر می‌گذارد.\n"
-                      "تأیید صریح لازم است.\n"
-                      f"برای تأیید: <code>approve {cmd.id}</code>\n"
-                      "یا دکمه زیر را بزنید.")
-            await self._send_to_group(result, buttons=approval_keyboard(cmd.id))
-            return result
+            return await self._arm_gated(cmd, args, event)
 
         # SAFE — auto-run
         result = await self._dispatch_safe(cmd, args)
-        await self._send_to_group(result, buttons=panel_keyboard())
+        await self._reply(event, result, panel_keyboard())
         return result
 
-    # -- callbacks ----------------------------------------------------------
+    async def _arm_gated(self, cmd, args, event=None) -> str:
+        """Show the glass approval menu for a GATED command (edits the command message)."""
+        self._approval_pending[cmd.id] = (args, event)
+        result = (
+            f"🛡 <b>{cmd.name}</b> — این دستور روی حساب یا گروه شما اثر می‌گذارد.\n"
+            + gated_notice(cmd.name) + "\n"
+            f"برای تأیید: <code>approve {cmd.id}</code>"
+        )
+        await self._reply(event, result, approval_keyboard(cmd.id))
+        return result
+
+    # -- replies (edit-in-place preferred, new message fallback) ------------
+
+    async def _reply(self, event, text: str, buttons=None):
+        """Send or edit the reply via the same account.
+
+        Editing the command message into the menu is the preferred behavior
+        (matches the reference inline panels). Falls back to a fresh message.
+        """
+        if not text:
+            return
+        if event is not None and getattr(event, "message", None) is not None:
+            for attempt in ("buttons", "plain"):
+                try:
+                    if attempt == "buttons" and buttons:
+                        await event.edit(text, buttons=buttons)
+                    else:
+                        await event.edit(text)
+                    return
+                except Exception as e:
+                    logger.info("inline edit failed (%s) — retrying: %s", attempt, e)
+        await self._send_to_group(text, buttons=buttons)
+
+    # -- callbacks (the glass inline menus) ----------------------------------
 
     async def _handle_callback(self, event):
         try:
@@ -204,23 +243,88 @@ class SelfbotRunner:
             return
         if not data:
             return
+
+        # approval buttons
         if data.startswith("approve:"):
             cmd_id = data.split(":", 1)[1]
             result = await self._run_gated(cmd_id)
             name = self._gated_name(cmd_id)
-            await event.answer(f"تأیید شد: {name}")
-            await self._send_to_group(result)
+            await self._answer(event, f"تأیید شد: {name}")
+            await self._reply(event, result, panel_keyboard())
             return
         if data.startswith("cancel:"):
-            await event.answer("لغو شد.")
+            await self._answer(event, "لغو شد.")
+            result = "⛔ <b>لغو شد</b> — دستور پوینده اجرا نشد."
+            await self._reply(event, result, panel_keyboard())
             return
-        # panel button → run the SAFE command
+
+        # help pagination
+        if data == "help" or data.startswith("help_"):
+            page = int(data.replace("help", "")) if data != "help" else 1
+            page = max(1, min(HELP_PAGES, page))
+            await self._answer(event)
+            await self._reply(event, help_page(page, fa=self.fa), help_keyboard(page, fa=self.fa))
+            return
+
+        # hub buttons
+        if data == "back":
+            await self._answer(event)
+            await self._reply(event, panel_text(fa=self.fa), panel_keyboard())
+            return
+        if data == "hub:stats":
+            await self._answer(event)
+            await self._reply(event, panel_text(fa=self.fa), panel_keyboard())
+            return
+        if data == "hub:help":
+            await self._answer(event)
+            await self._reply(event, help_page(1, fa=self.fa), help_keyboard(1, fa=self.fa))
+            return
+        if data == "hub:excluded":
+            await self._answer(event)
+            await self._reply(event, excluded_notice(), panel_keyboard())
+            return
+        if data == "hub:close":
+            await self._answer(event, "بستن پنل...")
+            result = "📌 پانل بسته شد — دستور «panel» برای بازگشاییش کافی است."
+            await self._reply(event, result)
+            return
+        if data == "hub:time":
+            await self._answer(event)
+            await self._reply(event, await self._dispatch_safe(self._safe_by_id("time_en"), ""), panel_keyboard())
+            return
+        if data == "hub:profile":
+            await self._answer(event)
+            await self._reply(event, await self._dispatch_safe(self._safe_by_id("myprofile"), ""), panel_keyboard())
+            return
+        if data == "hub:lock":
+            await self._answer(event)
+            cmd = next((c for c in GATED_COMMANDS if c.id == "lockgroup"), None)
+            if cmd is not None:
+                await self._arm_gated(cmd, "", event)
+            return
+        if data == "hub:test":
+            await self._answer(event)
+            result = await self._test_all_safe()
+            await self._reply(event, result, panel_keyboard())
+            return
+
+        # direct SAFE callback (legacy/backwards compatibility)
         cmd = next((c for c in SAFE_COMMANDS if c.id == data), None)
         if cmd is not None:
             result = await self._dispatch_safe(cmd, "")
-            await event.answer()
-            await self._send_to_group(result, buttons=panel_keyboard())
+            await self._answer(event)
+            await self._reply(event, result, panel_keyboard())
             return
+
+    async def _answer(self, event, message=None):
+        try:
+            if hasattr(event, "answer"):
+                await event.answer(message)
+        except Exception:
+            pass
+
+    def _safe_by_id(self, cmd_id):
+        return next((c for c in SAFE_COMMANDS if c.id == cmd_id), None)
 
     def _gated_name(self, cmd_id: str) -> str:
         cmd = next((c for c in GATED_COMMANDS if c.id == cmd_id), None)
@@ -285,9 +389,48 @@ class SelfbotRunner:
         if not text:
             return
         try:
-            await self.client.send_message(self.group, text, buttons=buttons)
+            if buttons:
+                await self.client.send_message(self.group, text, buttons=buttons)
+                return
+        except Exception as e:
+            logger.info("send with buttons failed (%s) — sending plain text", e)
+        try:
+            await self.client.send_message(self.group, text)
         except Exception as e:
             logger.exception("failed to send to group: %s", e)
+
+    async def _test_all_safe(self) -> str:
+        """Run every SAFE command and report per-command results.
+
+        Honest: real SAFE commands that need a live client show their real
+        status; expected warnings (e.g. no client) are reported verbatim.
+        """
+        from app.selfbot.commands import safe_commands
+        lines = ["🧪 <b>آزمایش همهٔ دستورات ایمن</b>", ""]
+        lines += []
+        for c in safe_commands():
+            args = ""
+            if c.id == "randnum":
+                args = "100-200"
+            elif c.id == "convertdate":
+                args = "1401/9/11"
+            try:
+                result = await self._dispatch_safe(c, args)
+                if c.id == "ping":
+                    status = "🏓 pong"
+                elif result.startswith(("⚠️", "⏳")):
+                    status = f"⚠️ {result.splitlines()[0][:80]}"
+                else:
+                    status = "✅ اجرا شد"
+            except Exception as e:
+                status = f"❌ خطا: {e}"
+            lines.append(f"• <b>{c.name}</b> — {status}")
+        lines += [
+            "",
+            "🛡 دستورات پوینده — با تأیید دکمه آتأیید اجرا می‌شوند (هیچ‌کدام خودکار نیستند).",
+            "⛔ دستورات حذف‌شده — هرگز اجرا نمی‌شوند.",
+        ]
+        return "\n".join(lines)
 
     async def _send_panel(self):
         await self._send_to_group(panel_text(fa=self.fa), buttons=panel_keyboard())

@@ -249,9 +249,13 @@ def test_lifecycle_flags():
     wsay = next(c for c in GATED_COMMANDS if c.id == "wsay")
     assert wsay.implemented is True
     assert wsay.takes_args is True
+    lock = next(c for c in GATED_COMMANDS if c.id == "lockgroup")
+    assert lock.implemented is True
+    unlock = next(c for c in GATED_COMMANDS if c.id == "unlockgroup")
+    assert unlock.implemented is True
     # untouched stubs are not implemented
     for c in GATED_COMMANDS:
-        if c.id in ("newtitle", "clean_profile", "wsay"):
+        if c.id in ("newtitle", "clean_profile", "wsay", "lockgroup", "unlockgroup"):
             continue
         assert c.implemented is False, c.id
 
@@ -289,3 +293,115 @@ def test_runner_dispatch_safe_without_client():
     assert "عدد تصادفی" in out
     out2 = asyncio.run(r.execute("convertdate 1401/9/11"))
     assert "۲۰۲۲" in out2
+
+
+# -- lock/unlock (real GATED commands) --------------------------------------
+
+def test_lock_group_no_client():
+    import asyncio
+    from app.selfbot.runner import SelfbotRunner
+    from app.selfbot.commands import cmd_lock_group, cmd_unlock_group, CommandContext
+    ctx = CommandContext(client=None, group=None)
+    out = asyncio.run(cmd_lock_group(ctx, ""))
+    assert "اتصال گروه" in out
+    out2 = asyncio.run(cmd_unlock_group(ctx, ""))
+    assert "اتصال گروه" in out2
+
+
+def test_lock_group_registered_and_gated():
+    from app.selfbot.commands import GATED_COMMANDS
+    lock = next(c for c in GATED_COMMANDS if c.id == "lockgroup")
+    assert lock.implemented is True
+    assert lock.safety == "GATED"
+    assert lock.takes_args is False
+    un = next(c for c in GATED_COMMANDS if c.id == "unlockgroup")
+    assert un.implemented is True
+
+
+def test_hub_test_arming_does_not_run_gated():
+    """hub:lock must show an approval menu, never run the lock."""
+    import asyncio
+    from app.selfbot.runner import SelfbotRunner
+    from app.selfbot.commands import GATED_COMMANDS
+
+    r = SelfbotRunner(group="", fa=True)
+    async def go():
+        cmd = next(c for c in GATED_COMMANDS if c.id == "lockgroup")
+        result = await r._arm_gated(cmd, "", None)
+        return result
+    out = asyncio.run(go())
+    assert "تأیید" in out
+    # a second call (the actual approve) without prior pending must not run
+    out2 = asyncio.run(r._run_gated("lockgroup"))
+    assert "⚠️" in out2
+
+
+def test_hub_test_all_safe_runs_every_safe_command():
+    import asyncio
+    from app.selfbot.runner import SelfbotRunner
+
+    r = SelfbotRunner(group="", fa=True)
+    out = asyncio.run(r._test_all_safe())
+    # every SAFE command appears in the report
+    from app.selfbot.commands import safe_commands
+    for c in safe_commands():
+        assert c.name in out, c.id
+    assert "🧪" in out
+
+
+def test_panel_help_pages_cover_all_commands():
+    from app.selfbot.panel import help_pages_texts, HELP_PAGES, help_page
+    from app.selfbot.commands import ALL_COMMANDS
+    pages = help_pages_texts(True)
+    assert len(pages) == HELP_PAGES == 4
+    # every command appears in the pages (by its base syntax or Persian name)
+    def norm(s):
+        return "".join(c for c in s.lower() if ord(c) not in (0x200c, 0x200d)).replace(" ", "")
+    text = norm(" ".join(pages))
+    for c in ALL_COMMANDS:
+        ok = any(norm(t) in text for t in c.triggers)
+        ok = ok or norm(c.syntax).split("realm")[0] in text
+        ok = ok or norm(c.id) in text
+        assert ok, f"missing {c.id} ({c.triggers})"
+    # help_page bounds
+    assert help_page(1).startswith("<b>📖 راهنما")
+    assert help_page(4).startswith("<b>📖 راهنما")
+    assert help_page(0).startswith("<b>📖 راهنما")  # falls back to page 1
+    assert help_page(99).startswith("<b>📖 راهنما")
+
+
+def test_help_keyboard_pagination_and_back():
+    from app.selfbot.panel import help_keyboard
+    kb = help_keyboard(1)
+    row = kb[0]
+    assert len(row) == 4
+    # page 1 marked primary (styled as 'صفحهٔ Ⅰ')
+    texts = [r.text for r in row]
+    assert any("Ⅰ" in t for t in texts)
+    kb2 = help_keyboard(3)
+    assert any("Ⅱ" in r.text or "Ⅲ" in r.text for r in kb2[0])
+    # back button row
+    assert len(kb[1]) == 1
+    assert "بازگشت" in kb[1][0].text
+
+
+def test_panel_keyboard_offers_test_and_lock():
+    from app.selfbot.panel import panel_keyboard
+    kb = panel_keyboard()
+    labels = []
+    for row in kb:
+        for btn in row:
+            labels.append(btn.text)
+    assert any("آزمایش" in s for s in labels)
+    assert any("قفل" in s for s in labels)
+    assert any("راهنما" in s for s in labels)
+
+
+def test_excluded_commands_always_refused_with_reason():
+    import asyncio
+    from app.selfbot.runner import SelfbotRunner
+    r = SelfbotRunner(group="", fa=True)
+    for cid in ("attack", "autoaccept", "getreport", "getjoinrequests", "pmeme",
+                "sedit", "sreplace", "delprofile", "gtweet", "gmusic", "searchmusic"):
+        out = asyncio.run(r.execute(cid))
+        assert "حذف شده" in out or "حذف" in out, (cid, out)
