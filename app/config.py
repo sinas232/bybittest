@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     menu_action_timeout: float = 0.40
     menu_action_delay: float = 0.03
     menu_root_timeout: float = 5.0
+    # Behavioural verification after a menu capability is enabled.
+    menu_feature_observe_seconds: float = 2.0
+    menu_feature_tests_enabled: bool = True
     # Optional operator-provided fixtures for reply-based commands.
     audit_fixture_photo: str = ""
     audit_fixture_video: str = ""

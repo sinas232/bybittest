@@ -22,6 +22,7 @@ from app.archive.response import archive_message
 from app.database import crud
 from app.database.base import AuditRun, MenuCrawlEdge, MenuCrawlState
 from app.database.session import get_session
+from app.audit.feature_scenarios import plan_feature_scenario, visible_toggle_state
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,9 @@ class CrawlResult:
     clicked: int
     blocked: int
     failed: int
+    feature_verified: int = 0
+    feature_no_response: int = 0
+    feature_skipped: int = 0
     back_restores: int = 0
     replay_fallbacks: int = 0
 
@@ -336,8 +340,80 @@ class MenuCrawler:
             db.commit()
             run_id, session_id = run.id, session.id
 
-        counters = {"states": 0, "edges": 0, "clicked": 0, "blocked": 0, "failed": 0}
+        counters = {
+            "states": 0, "edges": 0, "clicked": 0, "blocked": 0, "failed": 0,
+            "feature_verified": 0, "feature_no_response": 0, "feature_skipped": 0,
+        }
         expanded_layouts: set[str] = set()
+        verified_scenarios: set[str] = set()
+
+        async def verify_feature(snapshot: dict, button: dict, phase: str) -> dict:
+            """Exercise an enabled capability, not merely its menu callback."""
+            corpus = "\n".join([
+                str(snapshot.get("text", "")), str(button.get("text", "")),
+            ])
+            scenario, unavailable_reason = plan_feature_scenario(corpus)
+            if scenario is None:
+                counters["feature_skipped"] += 1
+                return {
+                    "status": "SKIPPED_NO_SAFE_SCENARIO",
+                    "reason": unavailable_reason,
+                    "phase": phase,
+                }
+            page = (snapshot.get("text") or "").strip().splitlines()[:1]
+            identity = "|".join([
+                scenario.feature_id, page[0] if page else "",
+                _normalized_label(str(button.get("text", ""))),
+            ])
+            if identity in verified_scenarios:
+                return {
+                    "status": "ALREADY_VERIFIED_IN_THIS_CRAWL",
+                    "feature_id": scenario.feature_id,
+                    "phase": phase,
+                }
+            verified_scenarios.add(identity)
+            payload = {
+                "kind": "menu_feature_behaviour_test",
+                "menu_run_id": run_id,
+                "menu_state_key": state_key(snapshot),
+                "phase": phase,
+                "feature_id": scenario.feature_id,
+                "description": scenario.description,
+                "test_input": scenario.input_text,
+                "expected_observation": scenario.expected,
+                "activation_button": {
+                    "row": button.get("row"), "column": button.get("column"),
+                    "label": button.get("text", ""),
+                },
+            }
+            try:
+                result = await self.service.probe(
+                    scenario.input_text,
+                    safety_class="SAFE",
+                    scenario=payload,
+                    observe_seconds=float(self.settings.menu_feature_observe_seconds),
+                    poll_interval=float(self.settings.catalogue_poll_interval),
+                    fast_observation=True,
+                )
+                if result.status == "OBSERVED":
+                    counters["feature_verified"] += 1
+                else:
+                    counters["feature_no_response"] += 1
+                return {
+                    **payload,
+                    "status": result.status,
+                    "probe_id": result.probe_id,
+                    "response_text": result.response_text,
+                    "error": result.error,
+                    "snapshots": len(result.snapshots or []),
+                }
+            except Exception as exc:
+                counters["feature_no_response"] += 1
+                return {
+                    **payload,
+                    "status": "FEATURE_TEST_FAILED",
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
 
         async def record_state(message, snapshot, depth, path):
             await self.service.enrich_media(message, snapshot, f"menu-run-{run_id}")
@@ -380,14 +456,48 @@ class MenuCrawler:
                     )
                     continue
                 try:
+                    feature_verification = None
+                    # If the exact toggle is already enabled, verify behaviour
+                    # before this traversal click potentially turns it off.
+                    if (
+                        self.settings.menu_feature_tests_enabled
+                        and visible_toggle_state(source_snapshot, *step) is True
+                    ):
+                        feature_verification = await verify_feature(
+                            source_snapshot, button, "before_click_already_enabled",
+                        )
+
                     child_message, child_snapshot = await self._click(
                         peer, current_message, source_snapshot, *step,
                     )
                     counters["clicked"] += 1
                     child = await record_state(child_message, child_snapshot, depth + 1, path + (step,))
                     analysis = transition_analysis(source_snapshot, child_snapshot, button)
+                    same_layout = layout_key(child_snapshot) == source_layout
+                    destination_toggle = visible_toggle_state(child_snapshot, *step)
+                    # A same-layout mutation is normally a selector/toggle. If
+                    # the resulting label is enabled (or Telegram exposes no
+                    # reliable marker), send the deterministic feature input
+                    # and capture its real response as a separate AuditProbe.
+                    if (
+                        self.settings.menu_feature_tests_enabled
+                        and feature_verification is None
+                        and same_layout
+                        and destination_toggle is not False
+                    ):
+                        feature_verification = await verify_feature(
+                            child_snapshot, button, "after_click_enabled_or_unmarked",
+                        )
+                    analysis["feature_verification"] = feature_verification or {
+                        "status": "NOT_RUN",
+                        "reason": (
+                            "navigation callback, not an observed activation"
+                            if not same_layout else
+                            "resulting toggle is visibly disabled"
+                        ),
+                    }
 
-                    if layout_key(child_snapshot) == source_layout:
+                    if same_layout:
                         # Keep walking the same page after a selector/toggle.
                         # Reverting every toggle doubled callback traffic and
                         # provided no additional menu coverage.

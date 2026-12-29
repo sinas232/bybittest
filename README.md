@@ -134,6 +134,8 @@ MENU_POLL_INTERVAL=0.05
 MENU_ACTION_TIMEOUT=0.40
 MENU_ACTION_DELAY=0.03
 MENU_ROOT_TIMEOUT=5
+MENU_FEATURE_TESTS_ENABLED=true
+MENU_FEATURE_OBSERVE_SECONDS=2
 # اختیاری برای سناریوهای reply-based که رسانه واقعی لازم دارند:
 AUDIT_FIXTURE_VIDEO=/absolute/path/test.mp4
 AUDIT_FIXTURE_STICKER=/absolute/path/test.webp
