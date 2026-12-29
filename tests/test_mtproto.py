@@ -83,6 +83,15 @@ def test_auth_wizard_already_authorized():
     from app.mtproto.client import TelegramAccountClient
 
     class FakeClient:
+        def __init__(self):
+            self.connected = False
+
+        def is_connected(self):
+            return self.connected
+
+        async def connect(self):
+            self.connected = True
+
         async def is_user_authorized(self):
             return True
 
@@ -108,8 +117,16 @@ def test_auth_wizard_two_step_flow():
         def __init__(self):
             self.passed_password = None
             self.session = FakeSession()
+            self.connected = False
+
+        def is_connected(self):
+            return self.connected
+
+        async def connect(self):
+            self.connected = True
 
         async def send_code_request(self, phone):
+            assert self.connected, "transport must connect before requesting a login code"
             return True
 
         async def sign_in(self, *args, **kwargs):
@@ -138,7 +155,17 @@ def test_auth_wizard_no_password_callback_blocks():
     from app.mtproto.client import TelegramAccountClient
 
     class FakeClient:
+        def __init__(self):
+            self.connected = False
+
+        def is_connected(self):
+            return self.connected
+
+        async def connect(self):
+            self.connected = True
+
         async def send_code_request(self, phone):
+            assert self.connected, "transport must connect before requesting a login code"
             return True
 
         async def sign_in(self, *args, **kwargs):

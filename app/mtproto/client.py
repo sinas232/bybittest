@@ -110,6 +110,17 @@ class TelegramAccountClient:
         """
         if self.client is None:
             self._new_client(self._session_string)
+        # Telethon does not implicitly connect before send_code_request().
+        # The previous flow called is_user_authorized() while disconnected,
+        # swallowed that error as False, then failed with
+        # "Cannot send requests while disconnected".
+        try:
+            await self.connect()
+        except FloodWaitError as e:
+            return False, f"flood_wait:{getattr(e, 'seconds', '?')}"
+        except Exception as e:
+            logger.warning("telegram transport connection failed: %s", e)
+            return False, "connection_failed"
         if await self.is_authorized():
             return True, "authorized"
 
