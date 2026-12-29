@@ -53,6 +53,12 @@ class Settings(BaseSettings):
     audit_observe_seconds: float = 8.0
     audit_poll_interval: float = 1.0
     audit_command_delay: float = 3.0
+    # Menu callbacks are interactive and normally update within milliseconds.
+    # Separate fast timings avoid waiting the full command observation window.
+    menu_poll_interval: float = 0.15
+    menu_action_timeout: float = 1.0
+    menu_action_delay: float = 0.20
+    menu_root_timeout: float = 8.0
 
     # Optional internal API
     api_enabled: bool = False

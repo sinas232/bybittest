@@ -1,6 +1,9 @@
 """Recursive menu crawler policy and state identity tests."""
+import asyncio
+from types import SimpleNamespace
+
 from app.audit.menu_crawler import (
-    button_policy, state_key, layout_key, transition_analysis,
+    MenuCrawler, button_policy, state_key, layout_key, transition_analysis,
 )
 
 
@@ -45,3 +48,20 @@ def test_layout_key_collapses_toggle_markers_but_state_keeps_them():
     analysis = transition_analysis(before, after, before["keyboard"]["flat"][0])
     assert analysis["effect"]["kind"] == "toggle_or_setting"
     assert analysis["presentation"]["ordering"] == "row 0, column 0"
+
+
+def test_no_change_callback_needs_no_back_or_root_replay():
+    settings = SimpleNamespace(
+        menu_poll_interval=0.01, menu_action_timeout=0.1,
+        menu_action_delay=0.01, menu_root_timeout=0.1,
+    )
+    crawler = MenuCrawler(SimpleNamespace(client=object(), settings=settings))
+    snap = {"text": "menu", "media": None, "keyboard": {"flat": []}}
+    message = SimpleNamespace(id=1)
+    restored_message, restored, method = asyncio.run(crawler._restore_parent(
+        None, "پنل", (), snap, message, dict(snap), (0, 0),
+    ))
+    assert restored_message is message
+    assert restored == snap
+    assert method == "no_visible_change"
+    assert crawler.replay_fallbacks == 0

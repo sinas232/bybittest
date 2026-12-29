@@ -135,17 +135,28 @@ class MenuCrawler:
 
     async def _wait_state(self, peer, message_id: int, *, baseline: str = "",
                           timeout: float = 12.0):
+        """Fast adaptive wait for an edit/reply.
+
+        Inline callbacks usually edit the same message in milliseconds. Poll
+        that cheap path first and inspect recent messages only periodically,
+        returning on the first complete Telegram message instead of imposing
+        the old two-poll + one-second stability delay.
+        """
         deadline = time.monotonic() + timeout
-        last_key = ""
-        stable_count = 0
-        best = None
+        poll = 0
         while time.monotonic() < deadline:
+            poll += 1
             current = await self.client.get_messages(peer, ids=message_id)
             candidates = [current] if current else []
-            recent = await self.client.get_messages(peer, limit=10, min_id=max(0, message_id - 1))
-            candidates.extend(list(recent or []))
-            per_poll: dict[str, tuple] = {}
-            for msg in candidates:
+            # New-message responses are less common than edit-in-place. This
+            # reduces MTProto calls by roughly half while checking them within
+            # < 0.6 s at default settings.
+            if current is None or poll % 4 == 0:
+                recent = await self.client.get_messages(
+                    peer, limit=10, min_id=max(0, message_id - 1),
+                )
+                candidates.extend(list(recent or []))
+            for msg in reversed(candidates):
                 if not msg:
                     continue
                 snap = extract_message(msg)
@@ -155,23 +166,16 @@ class MenuCrawler:
                     continue
                 key = state_key(snap)
                 if key != baseline:
-                    per_poll[key] = (msg, snap, key)
-            if per_poll:
-                best = list(per_poll.values())[-1]
-                key = best[2]
-                stable_count = stable_count + 1 if key == last_key else 1
-                last_key = key
-                if stable_count >= 2:
-                    return best
-            await asyncio.sleep(max(0.2, float(self.settings.audit_poll_interval)))
-        return best
+                    return msg, snap, key
+            await asyncio.sleep(max(0.05, float(self.settings.menu_poll_interval)))
+        return None
 
     async def _start_root(self, peer, command: str):
         sent = await self.client.send_message(peer, command)
         initial = extract_message(sent)
         result = await self._wait_state(
             peer, int(sent.id), baseline=state_key(initial),
-            timeout=max(4.0, float(self.settings.audit_observe_seconds)),
+            timeout=max(2.0, float(self.settings.menu_root_timeout)),
         )
         return (result[0], result[1]) if result else (sent, initial)
 
@@ -183,27 +187,45 @@ class MenuCrawler:
         if not buttons or row >= len(buttons) or column >= len(buttons[row]):
             raise RuntimeError(f"button [{row},{column}] no longer exists")
         baseline = state_key(snapshot)
-        await buttons[row][column].click()
+        callback_answer = await buttons[row][column].click()
         result = await self._wait_state(
             peer, int(message.id), baseline=baseline,
-            timeout=max(4.0, float(self.settings.audit_observe_seconds)),
+            timeout=max(0.4, float(self.settings.menu_action_timeout)),
         )
-        if result is None:
-            raise RuntimeError("callback produced no observable state change")
-        return result[0], result[1]
+        if result is not None:
+            return result[0], result[1]
+
+        # Some buttons only answer with a toast/ack or deliberately perform no
+        # visible mutation. That is valid evidence, not an 8-second failure.
+        refreshed = await self.client.get_messages(peer, ids=int(message.id))
+        refreshed = refreshed or message
+        unchanged = extract_message(refreshed)
+        if callback_answer is not None:
+            unchanged["callback_answer"] = {
+                "message": getattr(callback_answer, "message", "") or "",
+                "alert": bool(getattr(callback_answer, "alert", False)),
+                "url": getattr(callback_answer, "url", "") or "",
+                "cache_time": getattr(callback_answer, "cache_time", None),
+            }
+        unchanged["callback_no_visible_change"] = True
+        return refreshed, unchanged
 
     async def _replay(self, peer, command: str, path: tuple[tuple[int, int], ...]):
         self.replay_fallbacks += 1
         message, snapshot = await self._start_root(peer, command)
         for row, column in path:
             message, snapshot = await self._click(peer, message, snapshot, row, column)
-            await asyncio.sleep(max(0.15, float(self.settings.audit_command_delay) / 4))
+            await asyncio.sleep(max(0.05, float(self.settings.menu_action_delay)))
         return message, snapshot
 
     async def _restore_parent(self, peer, command: str, parent_path,
                               parent_snapshot: dict, child_message, child_snapshot,
                               original_step: tuple[int, int]):
         parent_layout = layout_key(parent_snapshot)
+        # Callback acknowledged but did not alter the message: we are already
+        # at the parent and must not click/replay anything.
+        if state_key(child_snapshot) == state_key(parent_snapshot):
+            return child_message, child_snapshot, "no_visible_change"
         child_buttons = child_snapshot.get("keyboard", {}).get("flat", [])
 
         # Preferred: use the UI's own explicit Back button.
@@ -365,7 +387,7 @@ class MenuCrawler:
                     current_message, current_snapshot = await self._replay(peer, root_command, path)
                 if progress:
                     await progress(counters["states"], counters["edges"], button.get("text", ""))
-                await asyncio.sleep(max(0.15, float(self.settings.audit_command_delay) / 3))
+                await asyncio.sleep(max(0.05, float(self.settings.menu_action_delay)))
             return current_message, current_snapshot
 
         try:
