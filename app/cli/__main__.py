@@ -170,6 +170,24 @@ def cmd_crawl_menus(args) -> int:
     return 0
 
 
+def cmd_audit_catalogue(args) -> int:
+    from app.audit import AuditService
+
+    async def progress(done, total, result):
+        print(f"[{done}/{total}] {result.command_text}: {result.status}")
+
+    async def work():
+        async with AuditService() as service:
+            run_id = await service.run_catalogue(
+                approve_state_changing=args.approve_state_changing,
+                include_unknown=args.include_unknown,
+                progress=progress,
+            )
+            print(f"✅ complete catalogue accounting: run #{run_id}")
+    _run_async(work())
+    return 0
+
+
 def cmd_audit_safe(_args) -> int:
     from app.audit import AuditService
 
@@ -211,6 +229,11 @@ def main(argv=None):
     p.add_argument("command", nargs="?", default="پنل", help="root command that opens the menu")
     p.add_argument("--max-depth", type=int, default=8)
     p.add_argument("--max-states", type=int, default=250)
+    p = sub.add_parser("audit-catalogue", help="account for every command; optionally run approved classes")
+    p.add_argument("--approve-state-changing", action="store_true",
+                   help="explicitly send REQUIRES_APPROVAL commands")
+    p.add_argument("--include-unknown", action="store_true",
+                   help="explicitly send UNKNOWN discovered commands")
     p = sub.add_parser("audit-safe", help="probe all argument-free SAFE catalogue commands")
 
     args = parser.parse_args(argv)
@@ -231,6 +254,7 @@ def main(argv=None):
         "channel-scan": cmd_channel_scan,
         "probe": cmd_probe,
         "crawl-menus": cmd_crawl_menus,
+        "audit-catalogue": cmd_audit_catalogue,
         "audit-safe": cmd_audit_safe,
     }
     if not args.cmd:

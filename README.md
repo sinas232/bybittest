@@ -99,6 +99,8 @@ python -m app.cli probe 'پنل'
 python -m app.cli crawl-menus 'پنل' --max-depth 8 --max-states 250
 python -m app.cli crawl-menus 'راهنما' --max-depth 10 --max-states 500
 python -m app.cli audit-safe
+# حسابرسی تک‌تک ردیف‌های کاتالوگ؛ UNKNOWN و تغییردهنده فقط با تأیید صریح:
+python -m app.cli audit-catalogue --include-unknown --approve-state-changing
 python -m app.cli export zip
 ```
 

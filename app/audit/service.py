@@ -465,6 +465,105 @@ class AuditService:
             requested_by=requested_by, progress=progress,
         )
 
+    async def run_catalogue(self, *, approve_state_changing: bool = False,
+                            include_unknown: bool = False,
+                            requested_by: int | None = None,
+                            progress: Callable[[int, int, ProbeResult], Awaitable[None]] | None = None) -> int:
+        """Account-driven, per-command audit with an explicit result for every row.
+
+        SAFE commands run by default. REQUIRES_APPROVAL and UNKNOWN run only
+        with the corresponding explicit CLI switches. Destructive/spam and
+        syntaxes needing real arguments are retained as policy/argument skips,
+        so the final report still accounts for the whole catalogue.
+        """
+        with get_session() as db:
+            commands = list(db.execute(select(Commands).order_by(Commands.id)).scalars())
+            target = self.active_target(db)
+            if not target:
+                raise RuntimeError("گروه آزمایش تعیین نشده است")
+            run = AuditRun(
+                run_type="catalogue_audit", status="RUNNING", target_id=target.id,
+                requested_by=requested_by, total_items=len(commands), started_at=_utcnow(),
+                options_json=_json({
+                    "approve_state_changing": approve_state_changing,
+                    "include_unknown": include_unknown,
+                }),
+            )
+            db.add(run)
+            db.commit()
+            run_id = run.id
+
+        observed = failed = skipped = 0
+        try:
+            for index, cmd in enumerate(commands, 1):
+                safety = (cmd.safety_class or "UNKNOWN").upper()
+                text = command_text_for(cmd)
+                reason = ""
+                if safety in {"DESTRUCTIVE", "SPAM", "UNSUPPORTED"}:
+                    reason = f"BLOCKED_{safety}"
+                elif safety == "REQUIRES_APPROVAL" and not approve_state_changing:
+                    reason = "REQUIRES_EXPLICIT_APPROVAL"
+                elif safety == "UNKNOWN" and not include_unknown:
+                    reason = "UNKNOWN_NOT_APPROVED"
+                elif not text:
+                    reason = "NEEDS_ARGUMENTS_OR_CONCRETE_SYNTAX"
+
+                if reason:
+                    skipped += 1
+                    with get_session() as db:
+                        row = AuditProbe(
+                            run_id=run_id, command_id=cmd.id,
+                            command_text=cmd.original_syntax or cmd.command_key,
+                            safety_class=safety, status=reason,
+                            error_info="Not sent by catalogue policy",
+                            started_at=_utcnow(), finished_at=_utcnow(),
+                            snapshots_json="[]",
+                        )
+                        db.add(row)
+                        cmd.test_status = reason
+                        db.commit()
+                    result = ProbeResult(0, cmd.original_syntax or cmd.command_key, reason)
+                else:
+                    result = await self.probe(
+                        text, run_id=run_id, command_id=cmd.id,
+                        safety_class=safety, requested_by=requested_by,
+                    )
+                    if result.status == "OBSERVED":
+                        observed += 1
+                    else:
+                        failed += 1
+
+                with get_session() as db:
+                    run = db.get(AuditRun, run_id)
+                    run.completed_items = index
+                    run.succeeded_items = observed
+                    run.failed_items = failed
+                    run.skipped_items = skipped
+                    db.commit()
+                if progress:
+                    await progress(index, len(commands), result)
+                if not reason:
+                    await asyncio.sleep(self.settings.audit_command_delay)
+
+            with get_session() as db:
+                run = db.get(AuditRun, run_id)
+                run.status = "COMPLETED"
+                run.summary_json = _json({
+                    "catalogue_total": len(commands), "observed": observed,
+                    "no_response_or_failed": failed, "skipped_with_reason": skipped,
+                })
+                run.finished_at = _utcnow()
+                db.commit()
+            return run_id
+        except Exception as exc:
+            with get_session() as db:
+                run = db.get(AuditRun, run_id)
+                run.status = "FAILED"
+                run.error_info = f"{type(exc).__name__}: {exc}"
+                run.finished_at = _utcnow()
+                db.commit()
+            raise
+
     async def run_safe_catalogue(self, *, requested_by: int | None = None,
                                  progress: Callable[[int, int, ProbeResult], Awaitable[None]] | None = None) -> int:
         """Probe only argument-free SAFE commands, sequentially and rate-limited."""
