@@ -414,12 +414,14 @@ class SelfbotRunner:
                 args = "100-200"
             elif c.id == "convertdate":
                 args = "1401/9/11"
+            elif c.id == "calc":
+                args = "2+2*3"
             try:
                 result = await self._dispatch_safe(c, args)
-                if c.id == "ping":
-                    status = "🏓 pong"
-                elif result.startswith(("⚠️", "⏳")):
-                    status = f"⚠️ {result.splitlines()[0][:80]}"
+                # a warning (⚠️) means the command could not complete honestly;
+                # any other rendered response means it ran.
+                if result.startswith("⚠️"):
+                    status = result.splitlines()[0][:90]
                 else:
                     status = "✅ اجرا شد"
             except Exception as e:
@@ -427,7 +429,7 @@ class SelfbotRunner:
             lines.append(f"• <b>{c.name}</b> — {status}")
         lines += [
             "",
-            "🛡 دستورات پوینده — با تأیید دکمه آتأیید اجرا می‌شوند (هیچ‌کدام خودکار نیستند).",
+            "🛡 دستورات پوینده — با تأیید دکمهٔ «تأیید و اجرا» اجرا می‌شوند (هیچ‌کدام خودکار نیستند).",
             "⛔ دستورات حذف‌شده — هرگز اجرا نمی‌شوند.",
         ]
         return "\n".join(lines)
