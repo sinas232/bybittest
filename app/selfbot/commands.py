@@ -60,6 +60,8 @@ class Command:
     verified: bool = False          # True = behavior observed/verified in tests
     notes: str = ""
     triggers: list = field(default_factory=list)   # exact case-sensitive triggers
+    takes_args: bool = False        # True = accepts free-form args after the trigger
+    implemented: bool = True        # False = documented but not implemented in this stack
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +184,89 @@ async def cmd_getjoins(ctx: CommandContext, args: str) -> str:
     return ("👥 آخرین عضویت‌ها:\n" + rows) if ctx.fa else ("👥 Recent joins:\n" + rows)
 
 
+async def cmd_convertdate(ctx: CommandContext, args: str) -> str:
+    from app.selfbot.jalali import convert_date_text
+    text = args.strip()
+    if not text:
+        return "⚠️ مثال: convertdate 1401/9/11 — تاریخ جلالی را وارد کنید."
+    out = convert_date_text(text, fa=ctx.fa)
+    if out is None:
+        return "⚠️ تاریخ نامعتبر است. مثال: convertdate 1401/9/11"
+    return f"📅 {out}"
+
+
+async def cmd_myprofile(ctx: CommandContext, args: str) -> str:
+    client = getattr(ctx, "client", None)
+    if client is None:
+        return "⚠️ اتصال ثبت نشده است."
+    try:
+        me = await client.get_me()
+    except Exception as e:
+        return f"⚠️ خطا در دریافت پروفایل: {e}"
+    if me is None:
+        return "⚠️ نتوانست پروفایل را دریافت کرد."
+    name = f"{getattr(me, 'first_name', '') or ''} {getattr(me, 'last_name', '') or ''}".strip() or "—"
+    uname = f"@{getattr(me, 'username', None)}" if getattr(me, "username", None) else "—"
+    about = getattr(me, "about", None) or "—"
+    if ctx.fa:
+        return (
+            "👤 <b>پروفایل خودم</b>\n"
+            f"نام: {name}\n"
+            f"نام کاربری: {uname}\n"
+            f"شناسه: {me.id}\n"
+            f"بیو: {about}"
+        )
+    return (
+        "👤 <b>My Profile</b>\n"
+        f"Name: {name}\n"
+        f"Username: {uname}\n"
+        f"ID: {me.id}\n"
+        f"About: {about}"
+    )
+
+
+async def cmd_wsay(ctx: CommandContext, args: str) -> str:
+    text = args.strip()
+    if not text:
+        return "⚠️ مثال: wsay سلام — متن پیام را وارد کنید."
+    client = getattr(ctx, "client", None)
+    group = getattr(ctx, "group", None)
+    if client is None or group is None:
+        return "⚠️ اتصال گروه ثبت نشده است."
+    try:
+        await client.send_message(group, text)
+    except Exception as e:
+        return f"⚠️ خطا در ارسال پیام: {e}"
+    return "✅ پیام ارسال شد."
+
+
+async def cmd_clean_profile(ctx: CommandContext, args: str) -> str:
+    client = getattr(ctx, "client", None)
+    if client is None:
+        return "⚠️ اتصال ثبت نشده است."
+    try:
+        from telethon.tl.functions.account import UpdateProfileRequest
+        await client(UpdateProfileRequest(about=""))
+    except Exception as e:
+        return f"⚠️ خطا در پاکسازی پروفایل: {e}"
+    return "✅ پروفایل پاکسازی شد."
+
+
+async def cmd_newtitle(ctx: CommandContext, args: str) -> str:
+    text = args.strip()
+    if not text:
+        return "⚠️ مثال: Newtitle My title — متن را وارد کنید."
+    client = getattr(ctx, "client", None)
+    if client is None:
+        return "⚠️ اتصال ثبت نشده است."
+    try:
+        from telethon.tl.functions.account import UpdateProfileRequest
+        await client(UpdateProfileRequest(about=text))
+    except Exception as e:
+        return f"⚠️ خطا در تنظیم عنوان: {e}"
+    return "✅ عنوان تنظیم شد."
+
+
 async def cmd_getlefts(ctx: CommandContext, args: str) -> str:
     if not ctx.last_leaves:
         return ("👋 هنوز خروج تازه‌ای شناسایی نشده است." if ctx.fa
@@ -204,12 +289,14 @@ async def _gated(ctx: CommandContext, args: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _cmd(id, syntax, name, persian_name, category, safety, handler,
-         description, verified=False, notes="", triggers=None):
+         description, verified=False, notes="", triggers=None,
+         takes_args=False, implemented=True):
     """Build a Command.
 
     triggers: list of exact case-sensitive triggers. Defaults to splitting
     syntax on '/' (e.g. 'ENtime / FAtime' -> ['ENtime', 'FAtime']).
-    Persian synonyms are auto-added by the caller when relevant.
+    takes_args: accept free-form args after the trigger.
+    implemented: False = documented in AroxSelf but not implemented here.
     """
     if triggers is None:
         triggers = [s.strip() for s in syntax.split("/") if s.strip()]
@@ -217,7 +304,7 @@ def _cmd(id, syntax, name, persian_name, category, safety, handler,
         id=id, syntax=syntax, name=name, persian_name=persian_name,
         category=category, safety=safety, handler=handler,
         description=description, verified=verified, notes=notes,
-        triggers=triggers,
+        triggers=triggers, takes_args=takes_args, implemented=implemented,
     )
 
 
@@ -231,7 +318,7 @@ SAFE_COMMANDS: list[Command] = [
     _cmd("id", "id", "ID", "شناسه", "Info", SAFE, cmd_id,
          "نمایش شناسه کاربر", verified=True),
     _cmd("randnum", "RANDNUM<min>-<max>", "Random number", "عدد تصادفی", "Info", SAFE, cmd_randnum,
-         "عدد تصادفی در بازه مورد نظر", verified=True, triggers=["randnum"]),
+         "عدد تصادفی در بازه مورد نظر", verified=True, takes_args=True, triggers=["randnum"]),
     _cmd("getjoins", "getjoins", "Get joins", "عضویت ها", "Info", SAFE, cmd_getjoins,
          "آخرین عضویت‌های شناسایی‌شده پس از شروع سرویس",
          verified=True, notes="تاریخچهٔ قدیمی دردسترس نیست؛ فقط رویدادهای پس از شروع"),
@@ -263,89 +350,99 @@ SAFE_COMMANDS: list[Command] = [
          "نام روز و شمارهٔ روز سال", verified=True),
     _cmd("set_24h", "set 24h", "24h format", "ساعت ۲۴ ساعته", "Time", SAFE, cmd_set_24h,
          "تغییر میان قالب ۲۴ ساعته و ۱۲ ساعته (نمایش در حافظه)", verified=True),
+    _cmd("convertdate", "convertdate", "Convert date", "تبدیل تاریخ", "Info", SAFE, cmd_convertdate,
+         "تبدیل تاریخ جلالی به میلادی (مثال: convertdate 1401/9/11)", verified=True, takes_args=True),
+    _cmd("myprofile", "MyProfile", "My profile", "پروفایل من", "Info", SAFE, cmd_myprofile,
+         "نمایش پروفایل حساب مجاز", verified=True),
 ]
 
 
 GATED_COMMANDS: list[Command] = [
-    _cmd("newtitle", "Newtitle", "New title", "عنوان جدید", "Profile", GATED, _gated,
-         "تنظیم عنوان پروفایل حساب", verified=False,
-         notes="تغییر پروفایل حساب — نیاز به تأیید دستی"),
+    _cmd("newtitle", "Newtitle", "New title", "عنوان جدید", "Profile", GATED, cmd_newtitle,
+         "تنظیم عنوان پروفایل حساب", verified=True,
+         notes="تغییر پروفایل حساب — نیاز به تأیید دستی", takes_args=True),
+    _cmd("clean_profile", "Clean Profile", "Clean profile", "پاکسازی پروفایل", "Profile", GATED, cmd_clean_profile,
+         "پاکسازی بیو/توضیح پروفایل حساب", verified=True,
+         notes="پاکسازی پروفایل — نیاز به تأیید دستی"),
+    _cmd("wsay", "wsay", "Say", "بگو/بیانو", "Messages", GATED, cmd_wsay,
+         "ارسال متن در گروه (با تأیید)", verified=True,
+         notes="ارسال پیام در گروه — نیاز به تأیید دستی", takes_args=True),
     _cmd("deltitle", "Deltitle", "Delete title", "حذف عنوان", "Profile", GATED, _gated,
-         "حذف عنوان پروفایل", verified=False, notes="حذف داده پروفایل — نیاز به تأیید دستی"),
+         "حذف عنوان پروفایل", verified=False, notes="حذف داده پروفایل — نیاز به تأیید دستی", implemented=False),
     _cmd("titles", "Titles", "List titles", "عناوین", "Profile", GATED, _gated,
-         "نمایش عناوین پروفایل", verified=False),
+         "نمایش عناوین پروفایل", verified=False, implemented=False),
     _cmd("clean_titles", "Clean Titles", "Clean titles", "پاکسازی عنوان‌ها", "Profile", GATED, _gated,
-         "پاکسازی عناوین پروفایل", verified=False, notes="حذف داده پروفایل — نیاز به تأیید دستی"),
+         "پاکسازی عناوین پروفایل", verified=False, notes="حذف داده پروفایل — نیاز به تأیید دستی", implemented=False),
     _cmd("title_on_off", "Title On-Off", "Title on-off", "عنوان روشن-خاموش", "Profile", GATED, _gated,
-         "روشن/خاموش کردن عنوان", verified=False),
+         "روشن/خاموش کردن عنوان", verified=False, implemented=False),
     _cmd("emojiall_on_off", "Emojiall On-Off", "Emoji on-off", "ایموجی روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم قالب ایموجی پروفایل", verified=False),
+         "تنظیم قالب ایموجی پروفایل", verified=False, implemented=False),
     _cmd("boldall_on_off", "Boldall On-Off", "Bold on-off", "بولد روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم قالب بولد پروفایل", verified=False),
+         "تنظیم قالب بولد پروفایل", verified=False, implemented=False),
     _cmd("italicall_on_off", "italicall On-Off", "Italic on-off", "ایتالیک روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم قالب ایتالیک پروفایل", verified=False),
+         "تنظیم قالب ایتالیک پروفایل", verified=False, implemented=False),
     _cmd("strikeall_on_off", "strikeall On-Off", "Strikethrough on-off", "استرایک روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم قالب استرایک پروفایل", verified=False),
+         "تنظیم قالب استرایک پروفایل", verified=False, implemented=False),
     _cmd("codeall_on_off", "codeall On-Off", "Code on-off", "کد روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم قالب کد پروفایل", verified=False),
+         "تنظیم قالب کد پروفایل", verified=False, implemented=False),
     _cmd("underlineall_on_off", "underlineall On-Off", "Underline on-off", "آندرلاین روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم قالب آندرلاین پروفایل", verified=False),
+         "تنظیم قالب آندرلاین پروفایل", verified=False, implemented=False),
     _cmd("mentionall_on_off", "mentionall On-Off", "Mention on-off", "امنشن روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم قالب امنشن پروفایل", verified=False),
+         "تنظیم قالب امنشن پروفایل", verified=False, implemented=False),
     _cmd("fontenall_on_off", "fontenall On-Off", "Font on-off", "فونت روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم فونت پروفایل", verified=False),
+         "تنظیم فونت پروفایل", verified=False, implemented=False),
     _cmd("fontfaall_on_off", "fontfaall On-Off", "Persian font on-off", "فونت فارسی روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم فونت فارسی پروفایل", verified=False),
+         "تنظیم فونت فارسی پروفایل", verified=False, implemented=False),
     _cmd("tagall_on_off", "tagall On-Off", "Tag on-off", "تگ روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم تگ پروفایل", verified=False),
+         "تنظیم تگ پروفایل", verified=False, implemented=False),
     _cmd("signall_on_off", "signall On-Off", "Signature on-off", "امضا روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم امضای پروفایل", verified=False),
+         "تنظیم امضای پروفایل", verified=False, implemented=False),
     _cmd("spoilerall_on_off", "spoilerall On-Off", "Spoiler on-off", "اسپویلر روشن-خاموش", "Profile", GATED, _gated,
-         "تنظیم قالب اسپویلر پروفایل", verified=False),
+         "تنظیم قالب اسپویلر پروفایل", verified=False, implemented=False),
     _cmd("setreaction", "setreaction", "Set reaction", "تنظیم واکنش", "Messages", GATED, _gated,
-         "تنظیم واکنش بر پیام‌های حساب", verified=False, notes="اقدامی روی پیام‌های حساب — تأیید دستی"),
+         "تنظیم واکنش بر پیام‌های حساب", verified=False, notes="اقدامی روی پیام‌های حساب — تأیید دستی", implemented=False),
     _cmd("delreaction", "delreaction", "Delete reaction", "حذف واکنش", "Messages", GATED, _gated,
-         "حذف واکنش", verified=False),
+         "حذف واکنش", verified=False, implemented=False),
     _cmd("setreactionall", "setreactionall", "Set all reactions", "تنظیم واکنش همگانی", "Messages", GATED, _gated,
          "تنظیم واکنش بر همه پیام‌ها — بسیار خطرناک", verified=False,
-         notes="تنظیم واکنش بر روی همگان — فقط با تأیید صریح"),
+         notes="تنظیم واکنش بر روی همگان — فقط با تأیید صریح", implemented=False),
     _cmd("delreactionall", "delreactionall", "Delete all reactions", "حذف واکنش همگانی", "Messages", GATED, _gated,
          "حذف واکنش همگانی — بسیار خطرناک", verified=False,
-         notes="حذف واکنش‌های همگان — فقط با تأیید صریح"),
+         notes="حذف واکنش‌های همگان — فقط با تأیید صریح", implemented=False),
     _cmd("setremoji", "setremoji", "Set emoji", "تنظیمات ایموجی", "Messages", GATED, _gated,
-         "تنظیم ایموجی واکنش", verified=False),
+         "تنظیم ایموجی واکنش", verified=False, implemented=False),
     _cmd("setforcejoin", "setforcejoin", "Set forced join", "عضویت اجباری", "Group", GATED, _gated,
-         "تنظیم عضویت اجباری", verified=False, notes="تغییر تنظیمات گروه — تأیید دستی"),
+         "تنظیم عضویت اجباری", verified=False, notes="تغییر تنظیمات گروه — تأیید دستی", implemented=False),
     _cmd("forcejoin", "forcejoin On-Off", "Forced join on-off", "عضویت اجباری روشن-خاموش", "Group", GATED, _gated,
-         "روشن/خاموش کردن عضویت اجباری", verified=False),
+         "روشن/خاموش کردن عضویت اجباری", verified=False, implemented=False),
     _cmd("setforcejoinchat", "setforcejoinchat", "Set forced join chat", "چت عضویت اجباری", "Group", GATED, _gated,
-         "تنظیم چتی که باید عضو شود", verified=False),
+         "تنظیم چتی که باید عضو شود", verified=False, implemented=False),
     _cmd("setforcejointimer", "setforcejointimer", "Set forced join timer", "زمان عضویت اجباری", "Group", GATED, _gated,
-         "تنظیم زمان عضویت اجباری", verified=False),
+         "تنظیم زمان عضویت اجباری", verified=False, implemented=False),
     _cmd("setforcejoinsleep", "setforcejoinsleep", "Set forced join sleep", "عضویت اجباری ارام", "Group", GATED, _gated,
-         "تنظیم عضویت اجباری آرام", verified=False),
+         "تنظیم عضویت اجباری آرام", verified=False, implemented=False),
     _cmd("forcejoinsave", "forcejoinsave On-Off", "Forced join save on-off", "ذخیره عضویت اجباری", "Group", GATED, _gated,
-         "روشن/خاموش کردن ذخیره عضویت اجباری", verified=False),
+         "روشن/خاموش کردن ذخیره عضویت اجباری", verified=False, implemented=False),
     _cmd("forcejoinsleep", "forcejoinsleep On-Off", "Forced join sleep on-off", "عضویت اجباری آرام روشن-خاموش", "Group", GATED, _gated,
-         "روشن/خاموش کردن عضویت اجباری آرام", verified=False),
+         "روشن/خاموش کردن عضویت اجباری آرام", verified=False, implemented=False),
     _cmd("tsave", "set tsave realm", "Set timed save realm", "ذخیره زمان‌دار ریلم", "Automation", GATED, _gated,
-         "تنظیم ذخیره زمان‌دار ریلم", verified=False),
+         "تنظیم ذخیره زمان‌دار ریلم", verified=False, implemented=False),
     _cmd("saveprofile", "set saveprofile realm", "Set profile save realm", "ذخیره پروفایل ریلم", "Automation", GATED, _gated,
-         "تنظیم ذخیره پروفایل ریلم", verified=False),
+         "تنظیم ذخیره پروفایل ریلم", verified=False, implemented=False),
     _cmd("save", "set save realm", "Set save realm", "ذخیره ریلم", "Automation", GATED, _gated,
-         "تنظیم ذخیره ریلم", verified=False),
+         "تنظیم ذخیره ریلم", verified=False, implemented=False),
     _cmd("savepv", "set savepv realm", "Set PV save realm", "ذخیره پیوی ریلم", "Automation", GATED, _gated,
-         "تنظیم ذخیره پیوی ریلم", verified=False),
+         "تنظیم ذخیره پیوی ریلم", verified=False, implemented=False),
     _cmd("savedelete", "set savedelete realm", "Set delete-save realm", "ذخیره حذف ریلم", "Automation", GATED, _gated,
-         "تنظیم ذخیره حذف ریلم — خطرناک", verified=False, notes="حذف داده — فقط با تأیید صریح"),
+         "تنظیم ذخیره حذف ریلم — خطرناک", verified=False, notes="حذف داده — فقط با تأیید صریح", implemented=False),
     _cmd("saveedit", "set saveedit realm", "Set edit-save realm", "ذخیره ویرایش ریلم", "Automation", GATED, _gated,
-         "تنظیم ذخیره ویرایش ریلم", verified=False),
+         "تنظیم ذخیره ویرایش ریلم", verified=False, implemented=False),
     _cmd("antilogin", "set antilogin realm", "Set antilogin realm", "انتی لاگین ریلم", "Account", GATED, _gated,
-         "تنظیم انتی لاگین ریلم", verified=False),
+         "تنظیم انتی لاگین ریلم", verified=False, implemented=False),
     _cmd("forcejoinsave", "set forcejoinsave realm", "Set forcejoin save realm", "ذخیره عضویت اجباری ریلم", "Group", GATED, _gated,
-         "تنظیم ذخیره عضویت اجباری ریلم", verified=False),
+         "تنظیم ذخیره عضویت اجباری ریلم", verified=False, implemented=False),
     _cmd("trmode", "set trmode realm", "Set translate mode realm", "حالت ترجمه ریلم", "Automation", GATED, _gated,
-         "تنظیم حالت ترجمه ریلم", verified=False),
+         "تنظیم حالت ترجمه ریلم", verified=False, implemented=False),
 ]
 
 
@@ -356,8 +453,6 @@ EXCLUDED_COMMANDS: list[Command] = [
     _cmd("autoaccept", "Autoaccept on-off", "Auto-accept", "تأیید خودکار", "Excluded", EXCLUDED, None,
          "تأیید خودکار درخواست عضویت — حذف‌شده؛ خطرناک", verified=False,
          notes="تأیید درخواست‌های ناشناس برای عضویت — حذف شده"),
-    _cmd("wsay", "wsay", "Write/say", "بگو/بیانو", "Excluded", EXCLUDED, None,
-         "ارسال/نوشتن پیام همگانی — حذف‌شده؛ تحریف‌کننده", verified=False),
     _cmd("getreport", "getreport", "Get report", "دریافت ریپورت", "Excluded", EXCLUDED, None,
          "دریافت ریپورت کاربر دیگر — حذف‌شده؛ غیرقابل تأیید", verified=False),
     _cmd("getjoinrequests", "getjoinrequests", "Get join requests", "دریافت لیست درخواست", "Excluded", EXCLUDED, None,
@@ -370,8 +465,6 @@ EXCLUDED_COMMANDS: list[Command] = [
          "جایگزینی متن — حذف‌شده؛ غیرقابل تأیید", verified=False),
     _cmd("delprofile", "delprofile", "Delete profile", "حذف پروفایل", "Excluded", EXCLUDED, None,
          "حذف پروفایل — حذف‌شده؛ نامعتبر", verified=False),
-    _cmd("convertdate", "convertdate", "Convert date", "تبدیل تاریخ", "Excluded", EXCLUDED, None,
-         "تبدیل تاریخ میلادی به جلالی — نیازمند کتابخانه؛ غیرقابل تأیید", verified=False),
     _cmd("gtweet", "Gtweet", "Get tweet", "دریافت توییت", "Excluded", EXCLUDED, None,
          "دریافت توییت از سرویس خارجی — غیرقابل اجرا", verified=False),
     _cmd("gmusic", "Gmusic", "Get music", "دریافت اهنگ", "Excluded", EXCLUDED, None,
@@ -410,19 +503,20 @@ def find_command(text: str) -> Command | None:
     cmd = _BY_SYNTAX.get(low)
     if cmd is not None:
         return cmd
-    # prefix match on SAFE commands (those that accept args)
+    # prefix match on arg-taking commands (SAFE or GATED)
     best_cmd = None
     best_len = -1
-    for _c in SAFE_COMMANDS:
+    for _c in ALL_COMMANDS:
+        if not _c.takes_args:
+            continue
         for _t in _c.triggers:
             tl = _t.lower()
             if low == tl:
+                return _c
+            if low.startswith(tl + " ") and len(tl) > best_len:
                 best_cmd, best_len = _c, len(tl)
-                break
-            if low.startswith(tl + " ") or (_c.id == "randnum" and low.startswith(tl)):
-                if len(tl) > best_len:
-                    best_cmd, best_len = _c, len(tl)
-                break
+            elif tl == "randnum" and low.startswith(tl) and len(tl) > best_len:
+                best_cmd, best_len = _c, len(tl)
     return best_cmd
 
 

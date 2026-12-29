@@ -5,11 +5,13 @@ Safety contract:
   * Never connects outside the authorized group.
   * Only responds to messages sent by the authorized account itself.
   * SAFE commands auto-run (read-only). GATED commands require the admin's
-    explicit approval in-group (inline Approve button) — never auto-run.
-    EXCLUDED commands are never executed.
+    explicit approval in-group (inline Approve button or `approve <id>`) —
+    never auto-run. EXCLUDED commands are never executed.
   * Respects Telegram flood limits — FloodWait sleeps are honored, never
     bypassed.
-  * Never mass-sends; every response is a single reply.
+  * Every response is a single message in the authorized group.
+  * Admin-initiated commands (from the management bot) use the exact same
+    dispatch path as in-group commands — everything happens in the group.
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ import asyncio
 import logging
 import re
 import time
-from typing import Awaitable, Optional
+from typing import Optional
 
 from app.config import get_settings
 from app.selfbot.commands import (
@@ -42,7 +44,8 @@ class SelfbotRunner:
         self.group = None
         self.own_user_id: int | None = None
         self._is_started = False
-        self._approval_pending: set[str] = set()
+        # pending approvals: cmd_id -> (args, event)
+        self._approval_pending: dict[str, tuple[str, object]] = {}
         self._last_joins: list[str] = []
         self._last_leaves: list[str] = []
 
@@ -78,7 +81,6 @@ class SelfbotRunner:
             )
 
         self.client = self.account_client.client
-        # our panel text is HTML-flavoured
         try:
             self.client.parse_mode = "html"
         except Exception:
@@ -123,59 +125,106 @@ class SelfbotRunner:
             except Exception as e:
                 logger.exception("callback handler failed: %s", e)
 
-    # -- message handling --------------------------------------------------
+    # -- group listener -----------------------------------------------------
 
     async def _handle_message(self, event):
         msg = event.message
-        # authorized group only
         if event.chat_id != self.group.id:
             return
         if not msg.text:
             return
-        # only the authorized account itself (never respond to other members)
         if not self._is_own_message(event):
             return
+        await self.execute(msg.text.strip(), event=event)
 
-        text = msg.text.strip()
+    def _is_own_message(self, event) -> bool:
+        if self.own_user_id is None:
+            return False
+        return event.sender_id == self.own_user_id
+
+    # -- unified dispatch ----------------------------------------------------
+
+    async def execute(self, text: str, event=None) -> str:
+        """Dispatch a command text. Sends the result to the group and returns it.
+
+        Safe for two callers:
+          * group listener (event is set), and
+          * management bot (event is None — same behavior, same group).
+        """
+        text = (text or "").strip()
         if not text:
-            return
+            return "⚠️ دستور خالی است."
 
         # panel shortcut
         if text.lower() in ("panel", "پنل"):
-            await self._send_panel(event)
-            return
+            await self._send_to_group(panel_text(fa=self.fa), buttons=panel_keyboard())
+            return "پنل در گروه ارسال شد."
 
         # approval flow: approve/confirm <command-id>
         m = re.match(r"^(approve|confirm|تأیید|تایید|اجرا|اجازه)\s+(\S+)", text, re.IGNORECASE)
         if m:
             cmd_id = m.group(2).strip().lower()
-            await self._run_gated(event, cmd_id)
-            return
+            result = await self._run_gated(cmd_id)
+            await self._send_to_group(result)
+            return result
 
         cmd, args = find_command_args(text)
         if cmd is None:
-            return
+            result = f"⚠️ دستور شناسایی نشد: <code>{text}</code>"
+            await self._send_to_group(result)
+            return result
 
         if cmd.safety == EXCLUDED:
-            await self._send(
-                event,
-                f"⛔ <b>{cmd.name}</b> — این دستور حذف شده است و اجرا نمی‌شود.\n<i>{cmd.notes[:160]}</i>",
-            )
-            return
+            result = f"⛔ <b>{cmd.name}</b> — این دستور حذف شده است و اجرا نمی‌شود.\n<i>{cmd.notes[:200]}</i>"
+            await self._send_to_group(result)
+            return result
 
         if cmd.safety == GATED:
-            self._approval_pending.add(cmd.id)
-            await self._send_gated_prompt(event, cmd)
-            return
+            self._approval_pending[cmd.id] = (args, event)
+            result = (f"🛡 <b>{cmd.name}</b> — این دستور روی حساب/گروه شما اثر می‌گذارد.\n"
+                      "تأیید صریح لازم است.\n"
+                      f"برای تأیید: <code>approve {cmd.id}</code>\n"
+                      "یا دکمه زیر را بزنید.")
+            await self._send_to_group(result, buttons=approval_keyboard(cmd.id))
+            return result
 
         # SAFE — auto-run
-        await self._dispatch_safe(event, cmd, args)
+        result = await self._dispatch_safe(cmd, args)
+        await self._send_to_group(result, buttons=panel_keyboard())
+        return result
 
-    def _is_own_message(self, event) -> bool:
-        # Messages sent by the account itself come with sender == own user id.
-        if self.own_user_id is None:
-            return False
-        return event.sender_id == self.own_user_id
+    # -- callbacks ----------------------------------------------------------
+
+    async def _handle_callback(self, event):
+        try:
+            data = event.data
+            if isinstance(data, bytes):
+                data = data.decode("utf-8", "ignore")
+        except Exception:
+            return
+        if not data:
+            return
+        if data.startswith("approve:"):
+            cmd_id = data.split(":", 1)[1]
+            result = await self._run_gated(cmd_id)
+            name = self._gated_name(cmd_id)
+            await event.answer(f"تأیید شد: {name}")
+            await self._send_to_group(result)
+            return
+        if data.startswith("cancel:"):
+            await event.answer("لغو شد.")
+            return
+        # panel button → run the SAFE command
+        cmd = next((c for c in SAFE_COMMANDS if c.id == data), None)
+        if cmd is not None:
+            result = await self._dispatch_safe(cmd, "")
+            await event.answer()
+            await self._send_to_group(result, buttons=panel_keyboard())
+            return
+
+    def _gated_name(self, cmd_id: str) -> str:
+        cmd = next((c for c in GATED_COMMANDS if c.id == cmd_id), None)
+        return cmd.name if cmd else cmd_id
 
     # -- safe dispatch ------------------------------------------------------
 
@@ -190,7 +239,8 @@ class SelfbotRunner:
             last_leaves=list(self._last_leaves[-10:]),
         )
 
-    async def _dispatch_safe(self, event, cmd, args):
+    async def _dispatch_safe(self, cmd, args) -> str:
+        """Run a SAFE command and return the result text (no sending)."""
         ctx = self._build_ctx()
         started = time.time()
         try:
@@ -203,87 +253,41 @@ class SelfbotRunner:
             text = f"🏓 pong — {elapsed} ms"
         if not text:
             text = "✅ انجام شد."
-        await self._send(event, text, reply_keyboard=panel_keyboard())
+        return text
 
     # -- gated commands ------------------------------------------------------
 
-    async def _send_gated_prompt(self, event, cmd):
-        await self._send(
-            event,
-            f"🛡 <b>{cmd.name}</b> — این دستور روی حساب/گروه شما اثر می‌گذارد.\n"
-            f"تأیید صریح لازم است.\n"
-            f"برای تأیید: <code>approve {cmd.id}</code>\n"
-            f"یا دکمه زیر را بزنید.",
-            reply_keyboard=approval_keyboard(cmd.id),
-        )
-
-    async def _run_gated(self, event, cmd_id: str):
+    async def _run_gated(self, cmd_id: str) -> str:
         cmd = next((c for c in GATED_COMMANDS if c.id == cmd_id), None)
         if cmd is None:
-            await self._send(event, "⚠️ دستور شناسایی نشد.")
-            return
-        if cmd.id not in self._approval_pending:
-            await self._send(event, "⚠️ این دستور نیاز به تأیید ابتدا دارد.")
-            return
-        self._approval_pending.discard(cmd.id)
-        # GATED execution is intentionally NOT implemented in this sandbox
-        # (would mutate the live account/group) — only acknowledge the
-        # approval and never perform the action.
-        await self._send(
-            event,
-            f"⛔ <b>{cmd.name}</b> تأیید شد — اما اجرا روی حساب زنده انجام نمی‌شود.\n"
-            "این تأیید فقط در سند reverse engineering ثبت می‌شود.",
-        )
-
-    # -- callbacks ------------------------------------------------------------
-
-    async def _handle_callback(self, event):
+            return "⚠️ دستور شناسایی نشد."
+        pending = self._approval_pending.get(cmd.id)
+        if pending is None:
+            return "⚠️ این دستور نیاز به تأیید ابتدا دارد (ابتداً دستور را اجرا کنید)."
+        args, _event = pending
+        self._approval_pending.pop(cmd.id, None)
+        if not cmd.implemented or cmd.handler is None:
+            return (f"⏳ <b>{cmd.name}</b> — تأیید شد، اما این دستور در این نسخه "
+                    f"پیاده‌سازی نشده است.\n<i>{cmd.notes or 'مستند فقط'}</i>")
+        ctx = self._build_ctx()
         try:
-            data = event.data
-            if isinstance(data, bytes):
-                data = data.decode("utf-8", "ignore")
-        except Exception:
-            return
-        if not data:
-            return
-        if data.startswith("approve:"):
-            cmd_id = data.split(":", 1)[1]
-            await self._handle_callback_approve(event, cmd_id)
-            await event.answer()
-            return
-        if data.startswith("cancel:"):
-            await event.answer("لغو شد.")
-            return
-        # panel button → run the SAFE command
-        cmd = next((c for c in SAFE_COMMANDS if c.id == data), None)
-        if cmd is not None:
-            await self._dispatch_safe(event, cmd, "")
-            await event.answer()
-            return
-
-    async def _handle_callback_approve(self, event, cmd_id: str):
-        cmd = next((c for c in GATED_COMMANDS if c.id == cmd_id), None)
-        if cmd is not None and cmd_id in self._approval_pending:
-            self._approval_pending.discard(cmd_id)
-            await event.answer(f"تأیید شد: {cmd.name}")
-            await self._send(
-                event,
-                f"⛔ <b>{cmd.name}</b> تأیید شد — اجرا روی حساب زنده انجام نمی‌شود.\n"
-                "این تأیید فقط در سند reverse engineering ثبت می‌شود.",
-            )
-        else:
-            await event.answer("دستور پوینده نیست یا تأییدی از قبل نبوده است.")
+            result = await cmd.handler(ctx, args)
+        except Exception as e:
+            logger.exception("gated command failed: %s", e)
+            result = f"⚠️ خطا در اجرای دستور: {e}"
+        return result or "✅ انجام شد."
 
     # -- send helpers ---------------------------------------------------------
 
-    async def _send(self, event, text: str, reply_keyboard=None):
+    async def _send_to_group(self, text: str, buttons=None):
+        if self.client is None or self.group is None:
+            return
+        if not text:
+            return
         try:
-            if reply_keyboard is not None and reply_keyboard:
-                await event.respond(text, buttons=reply_keyboard)
-            else:
-                await event.respond(text)
+            await self.client.send_message(self.group, text, buttons=buttons)
         except Exception as e:
-            logger.exception("failed to send: %s", e)
+            logger.exception("failed to send to group: %s", e)
 
-    async def _send_panel(self, event):
-        await self._send(event, panel_text(fa=self.fa), reply_keyboard=panel_keyboard())
+    async def _send_panel(self):
+        await self._send_to_group(panel_text(fa=self.fa), buttons=panel_keyboard())

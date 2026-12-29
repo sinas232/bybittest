@@ -379,6 +379,49 @@ def create_dispatcher(rate_limiter: RateLimiter | None = None):
         ids = "\n".join(f"<code>{a.telegram_id}</code> — {a.role}" for a in admins) or "—"
         await message.answer(f"🛡 مدیران ({len(admins)})\n\n{ids}", parse_mode="HTML")
 
+    # ------------------------------------------------------------------
+    # Self-bot (group) commands — the authorized account's commands
+    # ------------------------------------------------------------------
+
+    @dp.message(F.text.startswith("/run ") | (F.text == "/run"))
+    async def cmd_run(message: Message):
+        text = (message.text or "").strip()
+        if text == "/run":
+            await message.answer(
+                "🔧 <b>دستور اجرا</b>\n\n"
+                "فرمت: <code>/run &lt;دستور&gt;</code>\n"
+                "مثال: <code>/run ping</code> یا <code>/run RANDNUM100-200</code>\n\n"
+                "<i>SAFE → اجرا خودکار در گروه | GATED → در گروه تأیید می‌شوید | EXCLUDED → رد می‌شود</i>",
+                reply_markup=_back_keyboard(), parse_mode="HTML",
+            )
+            return
+        cmd_text = text[len("/run"):].strip()
+        from app.bot import selfbot_bridge
+        result = await selfbot_bridge.run_selfbot_command(cmd_text)
+        await message.answer(
+            f"📤 <b>نتیجه (در گروه ارسال شد)</b>\n\n{html.escape(result)[:1800]}",
+            reply_markup=_back_keyboard(), parse_mode="HTML",
+        )
+
+    @dp.message(F.text == "/selfbot_status")
+    async def cmd_selfbot_status(message: Message):
+        from app.bot import selfbot_bridge
+        running = selfbot_bridge.is_running()
+        status = "✅ فعال" if running else "⛔ غیرفعال"
+        await message.answer(
+            f"🤖 <b>خودبات گروه</b>\nوضعیت: {status}\n\n{selfbot_bridge.catalogue_snapshot()}",
+            reply_markup=_back_keyboard(), parse_mode="HTML",
+        )
+
+    @dp.message(F.text == "/selfbot_panel")
+    async def cmd_selfbot_panel(message: Message):
+        from app.bot import selfbot_bridge
+        result = await selfbot_bridge.run_selfbot_command("panel")
+        await message.answer(
+            f"📤 <b>پنل</b>\n\n{html.escape(result)[:1800]}",
+            reply_markup=_back_keyboard(), parse_mode="HTML",
+        )
+
     @dp.callback_query(F.data.startswith("section:"))
     async def section_cb(query: CallbackQuery):
         parts = query.data.split(":")
@@ -566,6 +609,9 @@ def main():
         await bot.set_my_commands([
             {"command": "start", "description": "منوی اصلی"},
             {"command": "help", "description": "راهنما"},
+            {"command": "run", "description": "اجرای دستوری در گروه"},
+            {"command": "selfbot_status", "description": "وضعیت خودبات گروه"},
+            {"command": "selfbot_panel", "description": "ارسال پنل به گروه"},
             {"command": "status", "description": "وضعیت حساب"},
             {"command": "stats", "description": "آمار"},
             {"command": "export", "description": "خروجی کامل"},
@@ -573,6 +619,16 @@ def main():
             {"command": "monitor", "description": "مانیتور زنده"},
             {"command": "admins", "description": "مشاهده مدیران"},
         ])
+        # start the authorized-group self-bot in the background
+        try:
+            from app.bot.selfbot_bridge import start_selfbot
+            started = await start_selfbot()
+            if started:
+                print("✅ خودبات گروه فعال شد")
+            else:
+                print("⚠️ خودبات گروه فعال نشد — برای احراز حساب، python -m app.selfbot را اجرا کنید")
+        except Exception as e:
+            print(f"⚠️ خودبات گروه: {e}")
         await dp.start_polling(bot)
 
     _asyncio.run(_setup())

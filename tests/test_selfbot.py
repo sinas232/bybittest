@@ -179,3 +179,113 @@ def test_reverse_engineering_consistency():
         assert s.syntax
         assert s.persian
         assert s.name
+
+
+# -- new commands ------------------------------------------------------------
+
+def test_convertdate_handler():
+    from app.selfbot.commands import cmd_convertdate
+    ctx = CommandContext(fa=True)
+    out = asyncio.run(cmd_convertdate(ctx, "1401/9/11"))
+    assert "۲۰۲۲" in out
+
+
+def test_convertdate_handler_bad():
+    from app.selfbot.commands import cmd_convertdate
+    ctx = CommandContext(fa=True)
+    out = asyncio.run(cmd_convertdate(ctx, "garbage"))
+    assert "⚠️" in out
+
+
+def test_convertdate_fa_digits():
+    from app.selfbot.jalali import convert_date_text
+    out = convert_date_text("1401/09/11", fa=True)
+    assert "۲۰۲۲-۱۲-۰۲" in out
+
+
+def test_myprofile_no_client():
+    from app.selfbot.commands import cmd_myprofile
+    ctx = CommandContext(fa=True)
+    out = asyncio.run(cmd_myprofile(ctx, ""))
+    assert "اتصال" in out
+
+
+def test_wsay_no_group():
+    from app.selfbot.commands import cmd_wsay
+    ctx = CommandContext(fa=True)
+    out = asyncio.run(cmd_wsay(ctx, "hello"))
+    assert "اتصال" in out
+
+
+def test_wsay_empty_text():
+    from app.selfbot.commands import cmd_wsay
+    ctx = CommandContext(fa=True)
+    out = asyncio.run(cmd_wsay(ctx, ""))
+    assert "⚠️" in out
+
+
+def test_clean_profile_no_client():
+    from app.selfbot.commands import cmd_clean_profile
+    ctx = CommandContext(fa=True)
+    out = asyncio.run(cmd_clean_profile(ctx, ""))
+    assert "اتصال" in out
+
+
+def test_newtitle_no_client():
+    from app.selfbot.commands import cmd_newtitle
+    ctx = CommandContext(fa=True)
+    out = asyncio.run(cmd_newtitle(ctx, "mytitle"))
+    assert "اتصال" in out
+
+
+def test_lifecycle_flags():
+    from app.selfbot.commands import SAFE_COMMANDS, GATED_COMMANDS
+    from app.selfbot.commands import cmd_newtitle, cmd_clean_profile, cmd_wsay
+    new_title = next(c for c in GATED_COMMANDS if c.id == "newtitle")
+    assert new_title.implemented is True
+    assert new_title.takes_args is True
+    clean = next(c for c in GATED_COMMANDS if c.id == "clean_profile")
+    assert clean.implemented is True
+    wsay = next(c for c in GATED_COMMANDS if c.id == "wsay")
+    assert wsay.implemented is True
+    assert wsay.takes_args is True
+    # untouched stubs are not implemented
+    for c in GATED_COMMANDS:
+        if c.id in ("newtitle", "clean_profile", "wsay"):
+            continue
+        assert c.implemented is False, c.id
+
+
+def test_runner_dispatch_unknown_and_excluded():
+    from app.selfbot.runner import SelfbotRunner
+    import asyncio
+    from app.config import get_settings
+
+    r = SelfbotRunner(group="", fa=True)
+    # no setup: no group/client — execute returns refused texts without sending
+    out = asyncio.run(r.execute("asdfgh"))
+    assert "شناسایی نشد" in out
+    out2 = asyncio.run(r.execute("attack"))
+    assert "حذف شده" in out2
+    out3 = asyncio.run(r.execute(""))
+    assert "⚠️" in out3
+
+
+def test_runner_approve_without_pending():
+    from app.selfbot.runner import SelfbotRunner
+    import asyncio
+
+    r = SelfbotRunner(group="", fa=True)
+    out = asyncio.run(r.execute("approve newtitle"))
+    assert "⚠️" in out
+
+
+def test_runner_dispatch_safe_without_client():
+    from app.selfbot.runner import SelfbotRunner
+    import asyncio
+
+    r = SelfbotRunner(group="", fa=True)
+    out = asyncio.run(r.execute("RANDNUM100-200"))
+    assert "عدد تصادفی" in out
+    out2 = asyncio.run(r.execute("convertdate 1401/9/11"))
+    assert "۲۰۲۲" in out2
