@@ -57,6 +57,43 @@ class FakeAccount:
         pass
 
 
+def test_target_rejects_read_only_documentation_channel(isolated_db):
+    service = AuditService(FakeAccount())
+    service.client = service.account.client
+
+    async def resolve(_ref):
+        return SimpleNamespace(
+            id=1065759622, title="AroxSelf", broadcast=True, megagroup=False,
+        )
+
+    service.resolve_peer = resolve
+    import pytest
+    with pytest.raises(ValueError, match="کانال فقط‌خواندنی"):
+        asyncio.run(service.set_target("https://t.me/AroxSelf"))
+
+
+def test_target_accepts_writable_group(isolated_db):
+    service = AuditService(FakeAccount())
+    service.client = service.account.client
+
+    async def resolve(_ref):
+        # type name includes Chat, matching a basic Telegram group.
+        class Chat:
+            id = 99
+            title = "lab"
+            broadcast = False
+            megagroup = False
+        return Chat()
+
+    service.resolve_peer = resolve
+    info = asyncio.run(service.set_target("-10099"))
+    assert info.peer_id == 99
+    target = isolated_db.execute(
+        select(AuditTarget).where(AuditTarget.is_active.is_(True))
+    ).scalar_one()
+    assert target.title == "lab"
+
+
 def test_command_text_for_never_guesses_required_arguments(isolated_db):
     bot = crud.get_or_create_bot(isolated_db, "auditbot")
     safe = crud.upsert_command(

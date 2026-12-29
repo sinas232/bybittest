@@ -162,9 +162,44 @@ class AuditService:
         return await self.client.get_entity(clean)
 
     async def set_target(self, peer_ref: str, created_by: int | None = None) -> TargetInfo:
+        """Save a writable group as the command laboratory.
+
+        Documentation channels such as @AroxSelf are read-only sources and
+        must be passed to ``channel-scan`` instead. Accepting one as the probe
+        target used to produce a confusing ChatWriteForbiddenError for every
+        command.
+        """
         peer = await self.resolve_peer(peer_ref)
         peer_id = int(getattr(peer, "id"))
         title = str(getattr(peer, "title", "") or getattr(peer, "username", "") or peer_id)
+
+        is_broadcast = bool(getattr(peer, "broadcast", False))
+        is_megagroup = bool(getattr(peer, "megagroup", False))
+        type_name = type(peer).__name__.lower()
+        is_group = is_megagroup or "chat" in type_name
+        if is_broadcast and not is_megagroup:
+            raise ValueError(
+                "این آدرس یک کانال فقط‌خواندنی است، نه گروه آزمایش. "
+                "@AroxSelf را فقط با channel-scan بخوانید و برای target لینک گروهی را بدهید "
+                "که حساب بتواند داخل آن پیام بفرستد."
+            )
+        if not is_group:
+            raise ValueError("TARGET باید گروه یا سوپرگروه باشد؛ کانال و کاربر خصوصی پذیرفته نمی‌شود")
+
+        # Validate effective send permission without writing a verification
+        # message into the user's laboratory group.
+        get_permissions = getattr(self.client, "get_permissions", None)
+        if callable(get_permissions):
+            try:
+                permissions = await get_permissions(peer, "me")
+                can_send = getattr(permissions, "send_messages", None)
+                if can_send is False:
+                    raise ValueError("حساب در این گروه اجازه ارسال پیام ندارد")
+            except ValueError:
+                raise
+            except Exception as exc:
+                logger.info("could not preflight target permissions: %s", exc)
+
         with get_session() as db:
             for row in db.execute(select(AuditTarget).where(AuditTarget.is_active.is_(True))).scalars():
                 row.is_active = False
@@ -392,7 +427,14 @@ class AuditService:
                 db.commit()
             return ProbeResult(probe_id, command_text, status, response, latency, snapshots)
         except Exception as exc:
-            error = f"{type(exc).__name__}: {exc}"
+            if type(exc).__name__ in {"ChatWriteForbiddenError", "ChatAdminRequiredError"}:
+                error = (
+                    f"{type(exc).__name__}: گروه هدف قابل نوشتن نیست. "
+                    "@AroxSelf کانال مستندات است و نباید target باشد؛ "
+                    "با دستور target لینک گروه آزمایشی واقعی را ثبت کنید."
+                )
+            else:
+                error = f"{type(exc).__name__}: {exc}"
             with get_session() as db:
                 row = db.get(AuditProbe, probe_id)
                 if row:
