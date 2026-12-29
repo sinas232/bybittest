@@ -8,9 +8,12 @@ Type=simple
 User=telegram
 Group=telegram
 WorkingDirectory=/opt/telegram-manager
+# Load .env (BOT_TOKEN, ADMIN_ID, SESSION_SECRET, ...)
+# /opt/telegram-manager/.env  — chmod 600, owned by the telegram user
+EnvironmentFile=/opt/telegram-manager/.env
 Environment="APP_DATA_DIR=/var/lib/telegram-manager"
 Environment="LOG_LEVEL=INFO"
-ExecStart=/usr/bin/python3 -m app.cli run
+ExecStart=/opt/telegram-manager/.venv/bin/python -m app.cli run
 Restart=on-failure
 RestartSec=5
 
