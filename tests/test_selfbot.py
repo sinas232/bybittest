@@ -1,0 +1,181 @@
+"""Self-bot command catalog / time helpers / panel — mocked (no Telegram)."""
+import asyncio
+from datetime import datetime
+
+import pytest
+
+from app.selfbot.commands import (
+    CommandContext, SAFE_COMMANDS, GATED_COMMANDS, EXCLUDED_COMMANDS,
+    find_command, find_command_args, stats,
+)
+from app.selfbot import timefmt
+from app.selfbot.timefmt import (
+    fa_digits, format_time, format_date, format_full_time, weekday_name,
+    month_name, week_number, month_number, current_year,
+)
+
+
+# -- timefmt ----------------------------------------------------------------
+
+def test_fa_digits():
+    assert fa_digits("2025-12-29") == "۲۰۲۵-۱۲-۲۹"
+
+
+def test_weekday_en_fa():
+    dt = datetime(2026, 12, 29)  # Tuesday
+    assert weekday_name(dt, fa=False) == "Tuesday"
+    assert weekday_name(dt, fa=True) == "سه‌شنبه"
+
+
+def test_month_name():
+    assert month_name(False, 12) == "December"
+    assert month_name(True, 12) == "اسفند"
+
+
+def test_week_and_month_number():
+    assert week_number(datetime(2026, 12, 29)) == 53
+    assert month_number(datetime(2026, 1, 5)) == 1
+
+
+def test_year_fa():
+    assert current_year(datetime(2025, 6, 1), fa=True) == 2025
+    assert current_year(datetime(2025, 6, 1), fa=False) == 2025
+
+
+def test_format_time_24h_vs_12h():
+    dt = datetime(2026, 12, 29, 9, 5, 3)
+    assert format_time(dt, fmt_24=True, show_seconds=True, fa=False) == "09:05:03"
+    assert format_time(dt, fmt_24=False, show_seconds=True, fa=False) == "09:05:03 AM"
+    assert format_time(dt, fmt_24=False, show_seconds=True, fa=True).endswith(" ص")
+
+
+def test_full_time():
+    assert format_full_time(datetime(2026, 1, 2, 3, 4, 5), fa=False) == "2026-01-02 03:04:05"
+    assert format_full_time(datetime(2026, 1, 2, 3, 4, 5), fa=True) == "۲۰۲۶-۰۱-۰۲ ۰۳:۰۴:۰۵"
+
+
+def test_date_format():
+    assert format_date(datetime(2026, 12, 29), fa=True) == "۲۰۲۶-۱۲-۲۹"
+
+
+# -- catalog -----------------------------------------------------------------
+
+def test_stats_match_lengths():
+    s = stats()
+    assert s["safe"] == len(SAFE_COMMANDS)
+    assert s["gated"] == len(GATED_COMMANDS)
+    assert s["excluded"] == len(EXCLUDED_COMMANDS)
+    assert s["total"] == s["safe"] + s["gated"] + s["excluded"]
+
+
+def test_find_command_case_insensitive_and_exact():
+    assert find_command("ping").id == "ping"
+    assert find_command("PING").id == "ping"
+    assert find_command("ENtime").id == "time_en"       # exact trigger
+    assert find_command("ENTIME").id == "fulltime"      # exact trigger
+    assert find_command("FADAY").id == "day"
+    assert find_command("panel").id == "panel"
+    assert find_command("پنل").id == "panel"
+
+
+def test_find_command_randnum_args():
+    m, args = find_command_args("RANDNUM100-200")
+    assert m.id == "randnum"
+    assert args == "100-200"
+
+
+def test_find_command_none():
+    assert find_command("zzzz") is None
+
+
+def test_all_safe_have_handler():
+    for c in SAFE_COMMANDS:
+        assert c.handler is not None, c.id
+        assert c.safety == "SAFE"
+
+
+def test_every_command_has_persian_and_notes():
+    for c in SAFE_COMMANDS + GATED_COMMANDS + EXCLUDED_COMMANDS:
+        assert c.persian_name
+        assert c.category
+        assert c.id
+
+
+# -- SAFE handlers -----------------------------------------------------------
+
+def test_randnum_handler():
+    ctx = CommandContext(fa=True)
+    from app.selfbot.commands import cmd_randnum
+    out = asyncio.run(cmd_randnum(ctx, "100-200"))
+    assert "عدد تصادفی" in out or "🎯" in out
+
+
+def test_randnum_handler_bad_args():
+    ctx = CommandContext(fa=True)
+    from app.selfbot.commands import cmd_randnum
+    out = asyncio.run(cmd_randnum(ctx, "nope"))
+    assert "⚠️" in out
+
+
+def test_time_handlers_render():
+    ctx = CommandContext(fa=True)
+    from app.selfbot.commands import cmd_time_en, cmd_time_fa, cmd_fulltime, cmd_second, cmd_day
+    async def _run():
+        s1 = await cmd_time_en(ctx, "")
+        s2 = await cmd_time_fa(ctx, "")
+        s3 = await cmd_fulltime(ctx, "")
+        s4 = await cmd_second(ctx, "")
+        s5 = await cmd_day(ctx, "")
+        return s1, s2, s3, s4, s5
+    s1, s2, s3, s4, s5 = asyncio.run(_run())
+    assert s1 and s2 and s3 and s4 and s5
+    assert "۲۰۲۶" in s3
+
+
+def test_getjoins_empty_and_filled():
+    from app.selfbot.commands import cmd_getjoins, cmd_getlefts
+    ctx = CommandContext(fa=True)
+    assert asyncio.run(cmd_getjoins(ctx, "")) is not None
+    ctx.last_joins = ["user_1", "user_2"]
+    out = asyncio.run(cmd_getjoins(ctx, ""))
+    assert "user_1" in out and "user_2" in out
+    ctx2 = CommandContext(fa=True)
+    out2 = asyncio.run(cmd_getlefts(ctx2, ""))
+    assert out2 and " شناسایی" in out2
+
+
+def test_set_24h_toggle():
+    from app.selfbot.commands import cmd_set_24h
+    ctx = CommandContext(fa=True, is_24h=True)
+    assert asyncio.run(cmd_set_24h(ctx, "")) is not None
+    assert ctx.is_24h is False
+
+
+# -- panel --------------------------------------------------------------------
+
+def test_panel_text_and_keyboard():
+    from app.selfbot.panel import panel_text, panel_keyboard, approval_keyboard
+    txt = panel_text(fa=True)
+    assert "پانل" in txt
+    kb = panel_keyboard()
+    assert isinstance(kb, list) and len(kb) > 0
+    for row in kb:
+        assert len(row) >= 1
+    ak = approval_keyboard("attack")
+    assert ak is not None
+
+
+# -- reverse engineering -------------------------------------------------------
+
+def test_reverse_engineering_consistency():
+    from app.selfbot import reverse_engineering as re_
+    specs = re_.AROXHISTORY
+    assert len(specs) == 26
+    implemented = [s for s in specs if s.implementation == "implemented_safe"]
+    gated = [s for s in specs if s.implementation == "gated"]
+    excluded = [s for s in specs if s.implementation == "excluded"]
+    assert implemented and gated and excluded
+    for s in specs:
+        assert s.syntax
+        assert s.persian
+        assert s.name

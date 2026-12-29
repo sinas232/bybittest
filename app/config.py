@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     target_bot_username: str = "AroxSelfBot"
     target_channel_username: str = "AroxSelf"
 
+    # Self-bot: the authorized private group (invite link or numeric id)
+    target_group: str = ""
+
     # Application
     app_data_dir: Path = PROJECT_ROOT / "data"
     log_level: str = "INFO"

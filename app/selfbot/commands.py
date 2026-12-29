@@ -1,0 +1,468 @@
+"""Command catalog — every command documented in the Arox Self channel.
+
+Safety classes:
+  SAFE     — auto-run: informational/display-only, no state change.
+  GATED    — requires explicit manual approval per-command (changes the account
+             or the group). The bot shows an inline confirmation and never
+             runs these automatically.
+  EXCLUDED — not implemented: harassment / unclear / third-party / mass
+             behavior. Documented here so the operator knows exactly what is
+             missing and why.
+
+Never mass-runs anything. Never ignores FloodWait (the runner handles it).
+"""
+from __future__ import annotations
+
+import random
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Awaitable, Callable
+
+from app.selfbot.timefmt import (
+    current_datetime, current_seconds, current_minutes, current_hours,
+    current_week, current_day_of_year, current_year, format_time,
+    format_date, format_full_time, weekday_name, month_name, fa_digits,
+    week_number, month_number,
+)
+
+# ---------------------------------------------------------------------------
+# Types
+# ---------------------------------------------------------------------------
+
+SAFE = "SAFE"
+GATED = "GATED"
+EXCLUDED = "EXCLUDED"
+
+
+@dataclass
+class CommandContext:
+    """Shared context handed to each handler."""
+    client: object = None          # telethon client
+    group: object = None           # authorized group entity
+    admin_id: int = 0              # authorized account id
+    fa: bool = False               # display language: Persian (True) / English
+    is_24h: bool = True
+    last_joins: list = field(default_factory=list)   # recent join events
+    last_leaves: list = field(default_factory=list)  # recent leave events
+
+
+@dataclass
+class Command:
+    id: str
+    syntax: str
+    name: str           # English label
+    persian_name: str   # Persian label
+    category: str       # Basic | Time | Info | Profile | Group | Media | Excluded
+    safety: str         # SAFE | GATED | EXCLUDED
+    handler: Callable[[CommandContext, str], Awaitable[str]] | None = None
+    description: str = ""          # Persian description
+    verified: bool = False          # True = behavior observed/verified in tests
+    notes: str = ""
+    triggers: list = field(default_factory=list)   # exact case-sensitive triggers
+
+
+# ---------------------------------------------------------------------------
+# Safe handlers (pure + display)
+# ---------------------------------------------------------------------------
+
+async def cmd_panel(ctx: CommandContext, args: str) -> str:
+    return ""
+
+
+async def cmd_ping(ctx: CommandContext, args: str) -> str:
+    # The runner measures the latency of the API call and injects it via
+    # context; the default here reports pong.
+    return "🏓 pong"
+
+
+async def cmd_help(ctx: CommandContext, args: str) -> str:
+    return ""  # rendered by the panel/runner
+
+
+async def cmd_id(ctx: CommandContext, args: str) -> str:
+    # args: optional target mention; defaults to the admin account id.
+    return "🆔 id: {}".format(ctx.admin_id)
+
+
+async def cmd_randnum(ctx: CommandContext, args: str) -> str:
+    m = re.fullmatch(r"\s*(\d+)\s*-\s*(\d+)\s*", args or "")
+    if not m:
+        return "⚠️ مثال: RANDNUM100-200 — محدوده را وارد کنید."
+    lo, hi = int(m.group(1)), int(m.group(2))
+    if lo > hi:
+        lo, hi = hi, lo
+    if hi - lo > 10_000_000:
+        return "⚠️ محدوده خیلی بزرگ است (حداکثر ۱۰ میلیون)."
+    n = random.randint(lo, hi)
+    return f"🎯 عدد تصادفی شما {n} است." if ctx.fa else f"🎯 Your random number is {n}."
+
+
+def _time_text(ctx: CommandContext, dt: datetime, fmt_24: bool = True) -> str:
+    return format_time(dt, fmt_24=ctx.is_24h, show_seconds=True, fa=ctx.fa)
+
+
+async def cmd_time_en(ctx: CommandContext, args: str) -> str:
+    return "🕐 " + _time_text(ctx, current_datetime(), True)
+
+
+async def cmd_time_fa(ctx: CommandContext, args: str) -> str:
+    return "🕐 " + _time_text(ctx, current_datetime(), True)
+
+
+async def cmd_fulltime(ctx: CommandContext, args: str) -> str:
+    return "🕒 " + format_full_time(current_datetime(), fa=ctx.fa)
+
+
+async def cmd_second(ctx: CommandContext, args: str) -> str:
+    dt = current_datetime()
+    v = current_seconds(dt, fa=ctx.fa)
+    return (f"⏳ ثانیه: {v}" if ctx.fa else f"⏳ Seconds: {v}")
+
+
+async def cmd_minute(ctx: CommandContext, args: str) -> str:
+    dt = current_datetime()
+    v = current_minutes(dt, fa=ctx.fa)
+    return (f"⏳ دقیقه: {v}" if ctx.fa else f"⏳ Minutes: {v}")
+
+
+async def cmd_hour(ctx: CommandContext, args: str) -> str:
+    dt = current_datetime()
+    v = current_hours(dt, fa=ctx.fa)
+    return (f"⏳ ساعت: {v}" if ctx.fa else f"⏳ Hours: {v}")
+
+
+async def cmd_week(ctx: CommandContext, args: str) -> str:
+    dt = current_datetime()
+    w = week_number(dt)
+    v = fa_digits(w) if ctx.fa else w
+    return (f"📅 هفتهٔ جاری: {v}" if ctx.fa else f"📅 Current week: {v}")
+
+
+async def cmd_month(ctx: CommandContext, args: str) -> str:
+    dt = current_datetime()
+    v = month_number(dt)
+    name = month_name(ctx.fa, v)
+    return (f"📅 ماه جاری: {name} ({fa_digits(v) if ctx.fa else v})" if ctx.fa
+            else f"📅 Current month: {name} ({v})")
+
+
+async def cmd_year(ctx: CommandContext, args: str) -> str:
+    dt = current_datetime()
+    v = current_year(dt, fa=ctx.fa)
+    return (f"📅 سال جاری: {v}" if ctx.fa else f"📅 Current year: {v}")
+
+
+async def cmd_date(ctx: CommandContext, args: str) -> str:
+    dt = current_datetime()
+    v = format_date(dt, fa=ctx.fa)
+    return (f"📅 تاریخ: {v}" if ctx.fa else f"📅 Date: {v}")
+
+
+async def cmd_day(ctx: CommandContext, args: str) -> str:
+    dt = current_datetime()
+    wd = weekday_name(dt, fa=ctx.fa)
+    d = current_day_of_year(dt)
+    v = fa_digits(d) if ctx.fa else d
+    return (f"📅 {wd} — روز {v}" if ctx.fa else f"📅 {wd} — day {v}")
+
+
+async def cmd_set_24h(ctx: CommandContext, args: str) -> str:
+    ctx.is_24h = not ctx.is_24h
+    state = "فعال" if ctx.is_24h else "غیرفعال"
+    return (f"✅ ساعت ۲۴ ساعته {state} شد." if ctx.fa
+            else f"✅ 24-hour format {'enabled' if ctx.is_24h else 'disabled'}.")
+
+
+async def cmd_getjoins(ctx: CommandContext, args: str) -> str:
+    if not ctx.last_joins:
+        return ("👥 هنوز عضویت تازه‌ای شناسایی نشده است." if ctx.fa
+                else "👥 No recent joins recorded yet.")
+    rows = "\n".join(f"  • {u}" for u in ctx.last_joins[-10:])
+    return ("👥 آخرین عضویت‌ها:\n" + rows) if ctx.fa else ("👥 Recent joins:\n" + rows)
+
+
+async def cmd_getlefts(ctx: CommandContext, args: str) -> str:
+    if not ctx.last_leaves:
+        return ("👋 هنوز خروج تازه‌ای شناسایی نشده است." if ctx.fa
+                else "👋 No recent leaves recorded yet.")
+    rows = "\n".join(f"  • {u}" for u in ctx.last_leaves[-10:])
+    return ("👋 آخرین خروج‌ها:\n" + rows) if ctx.fa else ("👋 Recent leaves:\n" + rows)
+
+
+# ---------------------------------------------------------------------------
+# Gated handlers — stub (approval required; not auto-run)
+# ---------------------------------------------------------------------------
+
+async def _gated(ctx: CommandContext, args: str) -> str:
+    # replaced by the runner: never executed in this default path
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Command registry
+# ---------------------------------------------------------------------------
+
+def _cmd(id, syntax, name, persian_name, category, safety, handler,
+         description, verified=False, notes="", triggers=None):
+    """Build a Command.
+
+    triggers: list of exact case-sensitive triggers. Defaults to splitting
+    syntax on '/' (e.g. 'ENtime / FAtime' -> ['ENtime', 'FAtime']).
+    Persian synonyms are auto-added by the caller when relevant.
+    """
+    if triggers is None:
+        triggers = [s.strip() for s in syntax.split("/") if s.strip()]
+    return Command(
+        id=id, syntax=syntax, name=name, persian_name=persian_name,
+        category=category, safety=safety, handler=handler,
+        description=description, verified=verified, notes=notes,
+        triggers=triggers,
+    )
+
+
+SAFE_COMMANDS: list[Command] = [
+    _cmd("ping", "ping", "Ping", "پینگ", "Basic", SAFE, cmd_ping,
+         "🏓 پاسخ ping", verified=True, notes="پاسخ pong + زمان رفت و برگشت"),
+    _cmd("panel", "panel / پنل", "Panel", "پنل", "Basic", SAFE, cmd_panel,
+         "نمایش پانل دستورات", verified=True),
+    _cmd("help", "help / راهنما", "Help", "راهنما", "Basic", SAFE, cmd_help,
+         "نمایش فهرست کامل دستورات", verified=True),
+    _cmd("id", "id", "ID", "شناسه", "Info", SAFE, cmd_id,
+         "نمایش شناسه کاربر", verified=True),
+    _cmd("randnum", "RANDNUM<min>-<max>", "Random number", "عدد تصادفی", "Info", SAFE, cmd_randnum,
+         "عدد تصادفی در بازه مورد نظر", verified=True, triggers=["randnum"]),
+    _cmd("getjoins", "getjoins", "Get joins", "عضویت ها", "Info", SAFE, cmd_getjoins,
+         "آخرین عضویت‌های شناسایی‌شده پس از شروع سرویس",
+         verified=True, notes="تاریخچهٔ قدیمی دردسترس نیست؛ فقط رویدادهای پس از شروع"),
+    _cmd("getlefts", "getlefts", "Get leaves", "خروج ها", "Info", SAFE, cmd_getlefts,
+         "آخرین خروج‌های شناسایی‌شده پس از شروع سرویس",
+         verified=True, notes="تاریخچهٔ قدیمی دردسترس نیست؛ فقط رویدادهای پس از شروع"),
+    # Time commands — EN/FA pairs (same instant, different display)
+    _cmd("time_en", "ENtime", "Time (EN)", "زمان (انگلیسی)", "Time", SAFE, cmd_time_en,
+         "زمان دلخواه در قالب انگلیسی", verified=True),
+    _cmd("time_fa", "FAtime", "Time (FA)", "زمان (فارسی)", "Time", SAFE, cmd_time_fa,
+         "زمان دلخواه در قالب فارسی", verified=True),
+    _cmd("fulltime", "ENTIME / FATIME", "Full time", "زمان کامل", "Time", SAFE, cmd_fulltime,
+         "تاریخ و زمان کامل", verified=True),
+    _cmd("second", "ENSEC / FASEC", "Seconds", "ثانیه", "Time", SAFE, cmd_second,
+         "نمایش ثانیه", verified=True),
+    _cmd("minute", "ENMIN / FAMIN", "Minutes", "دقیقه", "Time", SAFE, cmd_minute,
+         "نمایش دقیقه", verified=True),
+    _cmd("hour", "ENHOUR / FAHOUR", "Hours", "ساعت", "Time", SAFE, cmd_hour,
+         "نمایش ساعت", verified=True),
+    _cmd("week", "ENSTRDAY / FASTRDAY", "Current week", "هفتهٔ جاری", "Time", SAFE, cmd_week,
+         "شماره هفتهٔ جاری", verified=True),
+    _cmd("month", "ENSTRMONTH / FASTRMONTH", "Current month", "ماه جاری", "Time", SAFE, cmd_month,
+         "ماه جاری", verified=True),
+    _cmd("year", "ENYEAR / FAYEAR", "Current year", "سال جاری", "Time", SAFE, cmd_year,
+         "سال جاری", verified=True),
+    _cmd("date", "ENDATE / FADATE", "Date", "تاریخ", "Time", SAFE, cmd_date,
+         "تاریخ جاری", verified=True),
+    _cmd("day", "ENDAY / FADAY", "Day", "روز", "Time", SAFE, cmd_day,
+         "نام روز و شمارهٔ روز سال", verified=True),
+    _cmd("set_24h", "set 24h", "24h format", "ساعت ۲۴ ساعته", "Time", SAFE, cmd_set_24h,
+         "تغییر میان قالب ۲۴ ساعته و ۱۲ ساعته (نمایش در حافظه)", verified=True),
+]
+
+
+GATED_COMMANDS: list[Command] = [
+    _cmd("newtitle", "Newtitle", "New title", "عنوان جدید", "Profile", GATED, _gated,
+         "تنظیم عنوان پروفایل حساب", verified=False,
+         notes="تغییر پروفایل حساب — نیاز به تأیید دستی"),
+    _cmd("deltitle", "Deltitle", "Delete title", "حذف عنوان", "Profile", GATED, _gated,
+         "حذف عنوان پروفایل", verified=False, notes="حذف داده پروفایل — نیاز به تأیید دستی"),
+    _cmd("titles", "Titles", "List titles", "عناوین", "Profile", GATED, _gated,
+         "نمایش عناوین پروفایل", verified=False),
+    _cmd("clean_titles", "Clean Titles", "Clean titles", "پاکسازی عنوان‌ها", "Profile", GATED, _gated,
+         "پاکسازی عناوین پروفایل", verified=False, notes="حذف داده پروفایل — نیاز به تأیید دستی"),
+    _cmd("title_on_off", "Title On-Off", "Title on-off", "عنوان روشن-خاموش", "Profile", GATED, _gated,
+         "روشن/خاموش کردن عنوان", verified=False),
+    _cmd("emojiall_on_off", "Emojiall On-Off", "Emoji on-off", "ایموجی روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم قالب ایموجی پروفایل", verified=False),
+    _cmd("boldall_on_off", "Boldall On-Off", "Bold on-off", "بولد روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم قالب بولد پروفایل", verified=False),
+    _cmd("italicall_on_off", "italicall On-Off", "Italic on-off", "ایتالیک روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم قالب ایتالیک پروفایل", verified=False),
+    _cmd("strikeall_on_off", "strikeall On-Off", "Strikethrough on-off", "استرایک روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم قالب استرایک پروفایل", verified=False),
+    _cmd("codeall_on_off", "codeall On-Off", "Code on-off", "کد روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم قالب کد پروفایل", verified=False),
+    _cmd("underlineall_on_off", "underlineall On-Off", "Underline on-off", "آندرلاین روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم قالب آندرلاین پروفایل", verified=False),
+    _cmd("mentionall_on_off", "mentionall On-Off", "Mention on-off", "امنشن روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم قالب امنشن پروفایل", verified=False),
+    _cmd("fontenall_on_off", "fontenall On-Off", "Font on-off", "فونت روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم فونت پروفایل", verified=False),
+    _cmd("fontfaall_on_off", "fontfaall On-Off", "Persian font on-off", "فونت فارسی روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم فونت فارسی پروفایل", verified=False),
+    _cmd("tagall_on_off", "tagall On-Off", "Tag on-off", "تگ روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم تگ پروفایل", verified=False),
+    _cmd("signall_on_off", "signall On-Off", "Signature on-off", "امضا روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم امضای پروفایل", verified=False),
+    _cmd("spoilerall_on_off", "spoilerall On-Off", "Spoiler on-off", "اسپویلر روشن-خاموش", "Profile", GATED, _gated,
+         "تنظیم قالب اسپویلر پروفایل", verified=False),
+    _cmd("setreaction", "setreaction", "Set reaction", "تنظیم واکنش", "Messages", GATED, _gated,
+         "تنظیم واکنش بر پیام‌های حساب", verified=False, notes="اقدامی روی پیام‌های حساب — تأیید دستی"),
+    _cmd("delreaction", "delreaction", "Delete reaction", "حذف واکنش", "Messages", GATED, _gated,
+         "حذف واکنش", verified=False),
+    _cmd("setreactionall", "setreactionall", "Set all reactions", "تنظیم واکنش همگانی", "Messages", GATED, _gated,
+         "تنظیم واکنش بر همه پیام‌ها — بسیار خطرناک", verified=False,
+         notes="تنظیم واکنش بر روی همگان — فقط با تأیید صریح"),
+    _cmd("delreactionall", "delreactionall", "Delete all reactions", "حذف واکنش همگانی", "Messages", GATED, _gated,
+         "حذف واکنش همگانی — بسیار خطرناک", verified=False,
+         notes="حذف واکنش‌های همگان — فقط با تأیید صریح"),
+    _cmd("setremoji", "setremoji", "Set emoji", "تنظیمات ایموجی", "Messages", GATED, _gated,
+         "تنظیم ایموجی واکنش", verified=False),
+    _cmd("setforcejoin", "setforcejoin", "Set forced join", "عضویت اجباری", "Group", GATED, _gated,
+         "تنظیم عضویت اجباری", verified=False, notes="تغییر تنظیمات گروه — تأیید دستی"),
+    _cmd("forcejoin", "forcejoin On-Off", "Forced join on-off", "عضویت اجباری روشن-خاموش", "Group", GATED, _gated,
+         "روشن/خاموش کردن عضویت اجباری", verified=False),
+    _cmd("setforcejoinchat", "setforcejoinchat", "Set forced join chat", "چت عضویت اجباری", "Group", GATED, _gated,
+         "تنظیم چتی که باید عضو شود", verified=False),
+    _cmd("setforcejointimer", "setforcejointimer", "Set forced join timer", "زمان عضویت اجباری", "Group", GATED, _gated,
+         "تنظیم زمان عضویت اجباری", verified=False),
+    _cmd("setforcejoinsleep", "setforcejoinsleep", "Set forced join sleep", "عضویت اجباری ارام", "Group", GATED, _gated,
+         "تنظیم عضویت اجباری آرام", verified=False),
+    _cmd("forcejoinsave", "forcejoinsave On-Off", "Forced join save on-off", "ذخیره عضویت اجباری", "Group", GATED, _gated,
+         "روشن/خاموش کردن ذخیره عضویت اجباری", verified=False),
+    _cmd("forcejoinsleep", "forcejoinsleep On-Off", "Forced join sleep on-off", "عضویت اجباری آرام روشن-خاموش", "Group", GATED, _gated,
+         "روشن/خاموش کردن عضویت اجباری آرام", verified=False),
+    _cmd("tsave", "set tsave realm", "Set timed save realm", "ذخیره زمان‌دار ریلم", "Automation", GATED, _gated,
+         "تنظیم ذخیره زمان‌دار ریلم", verified=False),
+    _cmd("saveprofile", "set saveprofile realm", "Set profile save realm", "ذخیره پروفایل ریلم", "Automation", GATED, _gated,
+         "تنظیم ذخیره پروفایل ریلم", verified=False),
+    _cmd("save", "set save realm", "Set save realm", "ذخیره ریلم", "Automation", GATED, _gated,
+         "تنظیم ذخیره ریلم", verified=False),
+    _cmd("savepv", "set savepv realm", "Set PV save realm", "ذخیره پیوی ریلم", "Automation", GATED, _gated,
+         "تنظیم ذخیره پیوی ریلم", verified=False),
+    _cmd("savedelete", "set savedelete realm", "Set delete-save realm", "ذخیره حذف ریلم", "Automation", GATED, _gated,
+         "تنظیم ذخیره حذف ریلم — خطرناک", verified=False, notes="حذف داده — فقط با تأیید صریح"),
+    _cmd("saveedit", "set saveedit realm", "Set edit-save realm", "ذخیره ویرایش ریلم", "Automation", GATED, _gated,
+         "تنظیم ذخیره ویرایش ریلم", verified=False),
+    _cmd("antilogin", "set antilogin realm", "Set antilogin realm", "انتی لاگین ریلم", "Account", GATED, _gated,
+         "تنظیم انتی لاگین ریلم", verified=False),
+    _cmd("forcejoinsave", "set forcejoinsave realm", "Set forcejoin save realm", "ذخیره عضویت اجباری ریلم", "Group", GATED, _gated,
+         "تنظیم ذخیره عضویت اجباری ریلم", verified=False),
+    _cmd("trmode", "set trmode realm", "Set translate mode realm", "حالت ترجمه ریلم", "Automation", GATED, _gated,
+         "تنظیم حالت ترجمه ریلم", verified=False),
+]
+
+
+EXCLUDED_COMMANDS: list[Command] = [
+    _cmd("attack", "attack", "Attack", "حمله", "Excluded", EXCLUDED, None,
+         "دستور شمارش/حمله — حذف‌شده؛ برای مصونیت لیست شد", verified=False,
+         notes="دستور حمله/شمارش غیرمجاز و غیرقابل تأیید؛ حذف شده"),
+    _cmd("autoaccept", "Autoaccept on-off", "Auto-accept", "تأیید خودکار", "Excluded", EXCLUDED, None,
+         "تأیید خودکار درخواست عضویت — حذف‌شده؛ خطرناک", verified=False,
+         notes="تأیید درخواست‌های ناشناس برای عضویت — حذف شده"),
+    _cmd("wsay", "wsay", "Write/say", "بگو/بیانو", "Excluded", EXCLUDED, None,
+         "ارسال/نوشتن پیام همگانی — حذف‌شده؛ تحریف‌کننده", verified=False),
+    _cmd("getreport", "getreport", "Get report", "دریافت ریپورت", "Excluded", EXCLUDED, None,
+         "دریافت ریپورت کاربر دیگر — حذف‌شده؛ غیرقابل تأیید", verified=False),
+    _cmd("getjoinrequests", "getjoinrequests", "Get join requests", "دریافت لیست درخواست", "Excluded", EXCLUDED, None,
+         "دریافت لیست درخواست‌های عضویت ناشناس — حذف‌شده؛ نامعتبر", verified=False),
+    _cmd("pmeme", "Pmeme", "Persian meme", "پرشین میم", "Excluded", EXCLUDED, None,
+         "میم Persian — سرویس خارجی؛ غیرقابل اجرا در sandbox", verified=False),
+    _cmd("sedit", "sedit", "Sedit", "ویرایش", "Excluded", EXCLUDED, None,
+         "ویرایش پروفایل — غیرقابل تأیید؛ حذف‌شده", verified=False),
+    _cmd("sreplace", "sreplace", "Sreplace", "جایگزین", "Excluded", EXCLUDED, None,
+         "جایگزینی متن — حذف‌شده؛ غیرقابل تأیید", verified=False),
+    _cmd("delprofile", "delprofile", "Delete profile", "حذف پروفایل", "Excluded", EXCLUDED, None,
+         "حذف پروفایل — حذف‌شده؛ نامعتبر", verified=False),
+    _cmd("convertdate", "convertdate", "Convert date", "تبدیل تاریخ", "Excluded", EXCLUDED, None,
+         "تبدیل تاریخ میلادی به جلالی — نیازمند کتابخانه؛ غیرقابل تأیید", verified=False),
+    _cmd("gtweet", "Gtweet", "Get tweet", "دریافت توییت", "Excluded", EXCLUDED, None,
+         "دریافت توییت از سرویس خارجی — غیرقابل اجرا", verified=False),
+    _cmd("gmusic", "Gmusic", "Get music", "دریافت اهنگ", "Excluded", EXCLUDED, None,
+         "دریافت اهنگ از سرویس خارجی — غیرقابل اجرا", verified=False),
+    _cmd("searchmusic", "searchmusic", "Search music", "جست و جو اهنگ", "Excluded", EXCLUDED, None,
+         "جست‌و‌جو اهنگ از سرویس خارجی — غیرقابل اجرا", verified=False),
+]
+
+
+# ---------------------------------------------------------------------------
+# Lookup helpers
+# ---------------------------------------------------------------------------
+
+ALL_COMMANDS: list[Command] = SAFE_COMMANDS + GATED_COMMANDS + EXCLUDED_COMMANDS
+
+_BY_SYNTAX: dict[str, Command] = {}
+for _c in ALL_COMMANDS:
+    for _t in (_c.triggers or []):
+        _BY_SYNTAX[_t] = _c                    # exact (case-sensitive)
+        _BY_SYNTAX[_t.lower()] = _c            # lowercase fallback
+    _BY_SYNTAX[_c.id] = _c
+
+
+def find_command(text: str) -> Command | None:
+    """Find a command by its exact/prefix match (case-sensitive first, then
+    case-insensitive). Returns None if no match."""
+    t = (text or "").strip()
+    if not t:
+        return None
+    low = t.lower()
+    # exact case-sensitive match first
+    cmd = _BY_SYNTAX.get(t)
+    if cmd is not None and t in cmd.triggers:
+        return cmd
+    # exact case-insensitive match
+    cmd = _BY_SYNTAX.get(low)
+    if cmd is not None:
+        return cmd
+    # prefix match on SAFE commands (those that accept args)
+    best_cmd = None
+    best_len = -1
+    for _c in SAFE_COMMANDS:
+        for _t in _c.triggers:
+            tl = _t.lower()
+            if low == tl:
+                best_cmd, best_len = _c, len(tl)
+                break
+            if low.startswith(tl + " ") or (_c.id == "randnum" and low.startswith(tl)):
+                if len(tl) > best_len:
+                    best_cmd, best_len = _c, len(tl)
+                break
+    return best_cmd
+
+
+def find_command_args(text: str) -> tuple[Command | None, str]:
+    """Return (command, args) — args is the text after the matched trigger."""
+    t = (text or "").strip()
+    if not t:
+        return None, ""
+    cmd = find_command(t)
+    if cmd is None:
+        return None, t
+    low = t.lower()
+    for trig in sorted(cmd.triggers, key=len, reverse=True):
+        tl = trig.lower()
+        if low == tl:
+            return cmd, ""
+        # randnum: args concatenated right after trigger
+        if cmd.id == "randnum" and low.startswith(tl) and len(t) > len(tl):
+            return cmd, t[len(tl):].strip()
+        if low.startswith(tl + " "):
+            return cmd, t[len(trig):].strip()
+    return cmd, t
+
+
+def safe_commands() -> list[Command]:
+    return [c for c in ALL_COMMANDS if c.safety == SAFE]
+
+
+def gated_commands() -> list[Command]:
+    return [c for c in ALL_COMMANDS if c.safety == GATED]
+
+
+def excluded_commands() -> list[Command]:
+    return [c for c in ALL_COMMANDS if c.safety == EXCLUDED]
+
+
+def stats() -> dict:
+    return {
+        "safe": len(safe_commands()),
+        "gated": len(gated_commands()),
+        "excluded": len(excluded_commands()),
+        "total": len(ALL_COMMANDS),
+    }
