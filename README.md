@@ -39,10 +39,15 @@
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+# این دستور .env موجود را پاک نمی‌کند:
+test -e .env || cp .env.example .env
+python -m app.cli setup
+python -m app.cli doctor
 ```
 
-در `.env` حداقل این متغیرها را وارد کنید:
+> هرگز بعد از تنظیم سرور دوباره `cp .env.example .env` نزنید؛ این کار توکن‌ها، API ID و SESSION_SECRET موجود را پاک می‌کند. دستور `setup` مقادیر موجود را حفظ می‌کند.
+
+در `.env` حداقل این متغیرها وجود خواهند داشت:
 
 ```dotenv
 BOT_TOKEN=...

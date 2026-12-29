@@ -11,9 +11,9 @@
 ## ۲. آماده‌سازی
 
 ```bash
-cp .env.example .env
-# BOT_TOKEN, ADMIN_ID, TELEGRAM_API_ID, TELEGRAM_API_HASH,
-# TELEGRAM_PHONE, SESSION_SECRET را تکمیل کنید.
+test -e .env || cp .env.example .env   # فایل موجود را هرگز overwrite نکنید
+python -m app.cli setup                 # مقادیر موجود را حفظ می‌کند
+python -m app.cli doctor
 python -m app.cli migrate
 python -m app.cli connect
 python -m app.cli seed

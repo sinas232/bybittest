@@ -17,6 +17,15 @@ def test_settings_parses_admin():
     assert 12345678 in s.admin_ids
 
 
+def test_settings_accepts_blank_optional_api_id(monkeypatch):
+    """A freshly copied .env.example must not break migrate/seed."""
+    monkeypatch.setenv("TELEGRAM_API_ID", "")
+    get_settings.cache_clear()
+    assert get_settings().telegram_api_id == 0
+    monkeypatch.undo()
+    get_settings.cache_clear()
+
+
 def test_settings_extra_admin_ids(monkeypatch):
     monkeypatch.setenv("EXTRA_ADMIN_IDS", "111, 222 , 333")
     get_settings.cache_clear()

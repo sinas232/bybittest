@@ -20,6 +20,16 @@ from app.database.session import get_session, init_db
 from app.logging_config import setup_logging
 
 
+def cmd_setup(_args) -> int:
+    from app.setup import interactive_setup
+    return 0 if interactive_setup() else 1
+
+
+def cmd_doctor(_args) -> int:
+    from app.setup import print_doctor
+    return 0 if print_doctor() else 1
+
+
 def cmd_connect(args) -> int:
     from app.mtproto.wizard import run_wizard_sync
     ok = run_wizard_sync(args.phone)
@@ -156,6 +166,8 @@ def cmd_audit_safe(_args) -> int:
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Telegram Selfbot / Midline Manager")
     sub = parser.add_subparsers(dest="cmd")
+    p = sub.add_parser("setup", help="interactively create/update .env without overwriting existing values")
+    p = sub.add_parser("doctor", help="check deployment configuration without printing secrets")
     p = sub.add_parser("connect", help="secure terminal connection wizard")
     p.add_argument("phone", nargs="?", default=None)
     p = sub.add_parser("migrate", help="create tables")
@@ -180,6 +192,8 @@ def main(argv=None):
     setup_logging()
 
     handlers = {
+        "setup": cmd_setup,
+        "doctor": cmd_doctor,
         "connect": cmd_connect,
         "migrate": cmd_migrate,
         "seed": cmd_seed,
@@ -196,7 +210,14 @@ def main(argv=None):
     if not args.cmd:
         parser.print_help()
         return 0
-    return handlers[args.cmd](args)
+    try:
+        return handlers[args.cmd](args)
+    except (RuntimeError, ValueError) as exc:
+        # Expected operator/configuration errors should be actionable, not a
+        # multi-page traceback. Unexpected programming errors still surface.
+        print(f"✗ {exc}", file=sys.stderr)
+        print("راهنما: python -m app.cli doctor", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

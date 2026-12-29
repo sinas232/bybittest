@@ -59,16 +59,18 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8080
 
-    @field_validator("admin_id", mode="before")
+    @field_validator("admin_id", "telegram_api_id", mode="before")
     @classmethod
-    def _parse_admin_id(cls, v):
-        # tolerate an empty string for unset config
+    def _parse_optional_integer(cls, v, info):
+        # .env.example intentionally has blank placeholders. They must not make
+        # harmless commands such as migrate/seed fail during first install.
         if v in ("", None):
             return 0
         try:
             return int(str(v).strip())
         except ValueError as exc:
-            raise ValueError("ADMIN_ID must be a numeric Telegram user id") from exc
+            env_name = "ADMIN_ID" if info.field_name == "admin_id" else "TELEGRAM_API_ID"
+            raise ValueError(f"{env_name} must be a numeric id") from exc
 
     @property
     def admin_ids(self) -> list[int]:
