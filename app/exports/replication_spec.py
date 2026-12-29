@@ -64,6 +64,11 @@ def build_replication_spec(db, path: Path) -> Path:
             f"- Depth: `{state.depth}`",
             f"- Replay path: `{state.path_json}`",
             f"- Message/media type: `{(snapshot.get('media') or {}).get('type', 'text')}`",
+            f"- Keyboard rows/buttons: `{len((snapshot.get('keyboard') or {}).get('rows', []))}` / `{(snapshot.get('keyboard') or {}).get('buttons_total', 0)}`",
+            f"- Entities: `{json.dumps(snapshot.get('entities', []), ensure_ascii=False)}`",
+            f"- Media metadata: `{json.dumps(snapshot.get('media'), ensure_ascii=False)}`",
+            f"- Reactions: `{json.dumps(snapshot.get('reactions', []), ensure_ascii=False)}`",
+            "- Pixel geometry/RGB: `not exposed by MTProto; do not fabricate`",
             "",
             "**Exact text**",
             "",
@@ -82,7 +87,13 @@ def build_replication_spec(db, path: Path) -> Path:
                 f"{_cell(button.get('text', ''))} | {button.get('type', '')} | "
                 f"{button.get('style', 'default/unspecified')} | `{button.get('data_ref', '')}` |"
             )
-        lines.append("")
+        lines += ["", "**Visual row reconstruction (logical, not pixels)**", "", "```text"]
+        for row_index, row in enumerate((snapshot.get("keyboard") or {}).get("rows", [])):
+            labels = " │ ".join(str(button.get("text", "")) for button in row)
+            lines.append(f"row {row_index}: [ {labels} ]")
+        if not (snapshot.get("keyboard") or {}).get("rows", []):
+            lines.append("(no keyboard)")
+        lines += ["```", ""]
 
     lines += ["", f"## Button transition graph ({len(edges)} edges)", ""]
     for edge in edges:
@@ -90,6 +101,7 @@ def build_replication_spec(db, path: Path) -> Path:
         analysis = evidence.get("analysis", {})
         effect = analysis.get("effect", {})
         presentation = analysis.get("presentation", {})
+        verification = analysis.get("feature_verification", {})
         source = states.get(edge.from_state_id)
         destination = states.get(edge.to_state_id) if edge.to_state_id else None
         lines += [
@@ -105,6 +117,11 @@ def build_replication_spec(db, path: Path) -> Path:
             f"- Text changed: `{effect.get('text_changed', False)}`",
             f"- Keyboard changed: `{effect.get('keyboard_changed', False)}`",
             f"- Restore/navigation: `{effect.get('restore_method', '')}`",
+            f"- Feature test status: `{verification.get('status', 'NOT_RUN')}`",
+            f"- Feature test input: `{verification.get('test_input', '')}`",
+            f"- Feature probe ID: `{verification.get('probe_id', '')}`",
+            f"- Feature observed response: `{_cell(verification.get('response_text', ''))}`",
+            f"- Feature intelligence: `{json.dumps(verification.get('intelligence', {}), ensure_ascii=False)}`",
             f"- Error/policy: `{evidence.get('error', '')}`",
             "",
         ]

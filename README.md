@@ -136,6 +136,13 @@ MENU_ACTION_DELAY=0.03
 MENU_ROOT_TIMEOUT=5
 MENU_FEATURE_TESTS_ENABLED=true
 MENU_FEATURE_OBSERVE_SECONDS=2
+# اختیاری: مدل Deep Learning محلی برای قابلیت‌های ناشناخته
+SEMANTIC_ANALYSIS_ENABLED=false
+SEMANTIC_MODEL_PROVIDER=ollama
+SEMANTIC_MODEL_URL=http://127.0.0.1:11434
+SEMANTIC_MODEL_NAME=
+SEMANTIC_CONFIDENCE_THRESHOLD=0.70
+SEMANTIC_ALLOW_REMOTE_ENDPOINT=false
 # اختیاری برای سناریوهای reply-based که رسانه واقعی لازم دارند:
 AUDIT_FIXTURE_VIDEO=/absolute/path/test.mp4
 AUDIT_FIXTURE_STICKER=/absolute/path/test.webp

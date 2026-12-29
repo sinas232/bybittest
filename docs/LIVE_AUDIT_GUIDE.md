@@ -134,6 +134,22 @@ Crawler فقط دکمه و متن راهنما را ثبت نمی‌کند. وق
 
 قابلیت‌هایی که آزمون واقعی‌شان نیازمند حساب دوم، ورود عضو، Flood/Spam، تغییر دسترسی کاربر، تغییر پروفایل، پرداخت یا عملیات خطرناک است اجرا نمی‌شوند؛ علت دقیق `SKIPPED_NO_SAFE_SCENARIO` ثبت می‌شود. این تفکیک مانع از آن است که صرف دیدن متن راهنما به‌عنوان اثبات عملکرد گزارش شود. با `MENU_FEATURE_TESTS_ENABLED=true` فعال است و زمان مشاهده با `MENU_FEATURE_OBSERVE_SECONDS=2` تنظیم می‌شود.
 
+### تحلیل معنایی Deep Learning محلی
+
+برای قابلیت‌های ناشناخته می‌توان یک مدل instruction چندزبانه را از طریق Ollama محلی فعال کرد. متن مشاهده‌شده، metadata دکمه و transition به مدل داده می‌شود و خروجی strict JSON شامل feature/purpose/page type/activation/risk/context/evidence و سناریوی آزمون است. مدل صرفاً adviser است: endpoint به‌صورت پیش‌فرض فقط loopback است، evidence quote باید عیناً در متن مشاهده‌شده وجود داشته باشد، confidence باید از threshold عبور کند و policy قطعی Python هر URL/username/join/invite/payment/spam/report/attack/permission change را حتی اگر مدل پیشنهاد کند رد می‌کند. در صورت خاموش یا unavailable بودن مدل، rule engine قطعی بدون توقف Audit ادامه می‌دهد.
+
+```env
+SEMANTIC_ANALYSIS_ENABLED=true
+SEMANTIC_MODEL_PROVIDER=ollama
+SEMANTIC_MODEL_URL=http://127.0.0.1:11434
+SEMANTIC_MODEL_NAME=<installed-multilingual-instruct-model>
+SEMANTIC_MODEL_TIMEOUT=90
+SEMANTIC_CONFIDENCE_THRESHOLD=0.70
+SEMANTIC_ALLOW_REMOTE_ENDPOINT=false
+```
+
+گزارش replication اکنون exact entities/media/reactions، تعداد row/button، بازسازی منطقی هر ردیف، style معنایی، callback reference، feature test input/result/probe و intelligence JSON را دارد. Pixel geometry و RGB از MTProto قابل دریافت نیست و هرگز حدس زده نمی‌شود.
+
 برای دستور آرگومان‌دار، دستور کامل را خودتان با `/run` یا `probe` بنویسید. دستورهای تغییردهنده در منوی تست نیازمند تأیید همان دستور هستند. `DESTRUCTIVE/SPAM/UNSUPPORTED` در موتور batch اجرا نمی‌شوند.
 
 ## ۸. منوهای شیشه‌ای

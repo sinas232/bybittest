@@ -65,6 +65,15 @@ class Settings(BaseSettings):
     # Behavioural verification after a menu capability is enabled.
     menu_feature_observe_seconds: float = 2.0
     menu_feature_tests_enabled: bool = True
+    # Optional local deep-learning semantic analyzer. It never bypasses Python
+    # safety policy and defaults to loopback-only to keep evidence private.
+    semantic_analysis_enabled: bool = False
+    semantic_model_provider: str = "ollama"
+    semantic_model_url: str = "http://127.0.0.1:11434"
+    semantic_model_name: str = ""
+    semantic_model_timeout: float = 90.0
+    semantic_confidence_threshold: float = 0.70
+    semantic_allow_remote_endpoint: bool = False
     # Optional operator-provided fixtures for reply-based commands.
     audit_fixture_photo: str = ""
     audit_fixture_video: str = ""

@@ -22,7 +22,8 @@ from app.archive.response import archive_message
 from app.database import crud
 from app.database.base import AuditRun, MenuCrawlEdge, MenuCrawlState
 from app.database.session import get_session
-from app.audit.feature_scenarios import plan_feature_scenario, visible_toggle_state
+from app.audit.feature_scenarios import FeatureScenario, plan_feature_scenario, visible_toggle_state
+from app.analyzer.intelligence import IntelligenceEngine
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +137,7 @@ class MenuCrawler:
         self.settings = service.settings
         self.back_restores = 0
         self.replay_fallbacks = 0
+        self.intelligence = IntelligenceEngine(self.settings)
 
     async def _wait_state(self, peer, message_id: int, *, baseline: str = "",
                           timeout: float = 12.0):
@@ -352,13 +354,35 @@ class MenuCrawler:
             corpus = "\n".join([
                 str(snapshot.get("text", "")), str(button.get("text", "")),
             ])
-            scenario, unavailable_reason = plan_feature_scenario(corpus)
+            intelligence = await self.intelligence.analyze_feature(
+                corpus, button, {"phase": phase, "toggle_state": visible_toggle_state(
+                    snapshot, int(button.get("row", 0)), int(button.get("column", 0)),
+                )},
+            )
+            scenario = None
+            unavailable_reason = ""
+            # A grounded, high-confidence local model may cover a feature not
+            # present in the deterministic rules. Non-text contexts are fully
+            # documented but require a concrete media fixture path.
+            if intelligence.status == "ANALYZED" and intelligence.input_kind == "text" and intelligence.test_input:
+                scenario = FeatureScenario(
+                    intelligence.feature_id or "model_inferred_feature",
+                    intelligence.test_input,
+                    intelligence.expected_observation,
+                    intelligence.purpose or "local model generated safe behavioural test",
+                )
+            if scenario is None:
+                scenario, unavailable_reason = plan_feature_scenario(corpus)
             if scenario is None:
                 counters["feature_skipped"] += 1
+                reason = unavailable_reason or intelligence.skip_reason or intelligence.error
+                if intelligence.input_kind not in {"", "none", "text"}:
+                    reason = f"requires concrete {intelligence.input_kind} fixture; {reason}".strip("; ")
                 return {
                     "status": "SKIPPED_NO_SAFE_SCENARIO",
-                    "reason": unavailable_reason,
+                    "reason": reason,
                     "phase": phase,
+                    "intelligence": intelligence.as_dict(),
                 }
             page = (snapshot.get("text") or "").strip().splitlines()[:1]
             identity = "|".join([
@@ -381,6 +405,7 @@ class MenuCrawler:
                 "description": scenario.description,
                 "test_input": scenario.input_text,
                 "expected_observation": scenario.expected,
+                "intelligence": intelligence.as_dict(),
                 "activation_button": {
                     "row": button.get("row"), "column": button.get("column"),
                     "label": button.get("text", ""),
