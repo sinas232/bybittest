@@ -98,6 +98,61 @@ def cmd_run(_args) -> int:
     return 0
 
 
+def _run_async(coro):
+    return asyncio.run(coro)
+
+
+def cmd_target(args) -> int:
+    from app.audit import AuditService
+
+    async def work():
+        async with AuditService() as service:
+            info = await service.set_target(args.peer)
+            print(f"✅ target: {info.title} (id={info.peer_id})")
+    _run_async(work())
+    return 0
+
+
+def cmd_channel_scan(args) -> int:
+    from app.audit import AuditService
+
+    async def work():
+        async with AuditService() as service:
+            run_id = await service.scan_channel(args.channel, args.start_year, args.end_year)
+            print(f"✅ live channel scan completed: run #{run_id}")
+    _run_async(work())
+    return 0
+
+
+def cmd_probe(args) -> int:
+    from app.audit import AuditService
+
+    async def work():
+        async with AuditService() as service:
+            result = await service.probe(args.command, safety_class="MANUAL")
+            print(f"{result.status} — probe #{result.probe_id} — {result.latency_ms or 0} ms")
+            if result.response_text:
+                print(result.response_text)
+            if result.error:
+                print(result.error, file=sys.stderr)
+    _run_async(work())
+    return 0
+
+
+def cmd_audit_safe(_args) -> int:
+    from app.audit import AuditService
+
+    async def progress(done, total, result):
+        print(f"[{done}/{total}] {result.command_text}: {result.status}")
+
+    async def work():
+        async with AuditService() as service:
+            run_id = await service.run_safe_catalogue(progress=progress)
+            print(f"✅ safe audit completed: run #{run_id}")
+    _run_async(work())
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Telegram Selfbot / Midline Manager")
     sub = parser.add_subparsers(dest="cmd")
@@ -110,7 +165,16 @@ def main(argv=None):
     p = sub.add_parser("monitor", help="show live monitor snapshot")
     p = sub.add_parser("db-info", help="show database info")
     p = sub.add_parser("run", help="start the management bot")
-    p = sub.add_parser("history-seed", help="seed the 10-year @AroxSelf publication timeline")
+    p = sub.add_parser("history-seed", help="seed the bundled historical reference (offline)")
+    p = sub.add_parser("target", help="verify and save the laboratory group")
+    p.add_argument("peer", help="group username, numeric id or invite link")
+    p = sub.add_parser("channel-scan", help="live-scan every available @AroxSelf post")
+    p.add_argument("--channel", default="AroxSelf")
+    p.add_argument("--start-year", type=int, default=2016)
+    p.add_argument("--end-year", type=int, default=2026)
+    p = sub.add_parser("probe", help="send one exact command and archive its observed result")
+    p.add_argument("command")
+    p = sub.add_parser("audit-safe", help="probe all argument-free SAFE catalogue commands")
 
     args = parser.parse_args(argv)
     setup_logging()
@@ -124,6 +188,10 @@ def main(argv=None):
         "db-info": cmd_db_info,
         "run": cmd_run,
         "history-seed": cmd_history_seed,
+        "target": cmd_target,
+        "channel-scan": cmd_channel_scan,
+        "probe": cmd_probe,
+        "audit-safe": cmd_audit_safe,
     }
     if not args.cmd:
         parser.print_help()

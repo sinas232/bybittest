@@ -1,0 +1,131 @@
+# راهنمای بررسی زنده Arox
+
+## ۱. تعریف دقیق سیستم
+
+- **Management Bot:** ربات Bot API که فقط مدیر عددی مجاز به آن دسترسی دارد.
+- **Probe Account:** حساب تلگرام شما که از قبل سرویس میدلاین روی آن فعال است.
+- **Lab Group:** گروهی که حساب عضو آن است و دستورها در آن فرستاده می‌شوند.
+- **Arox service:** سرویس خارجیِ تحت بررسی؛ این repository آن را اجرا نمی‌کند.
+- **Observation:** مجموعه وضعیت‌های قابل مشاهده پس از ارسال دستور، نه پاسخ حدس‌زده‌شده.
+
+## ۲. آماده‌سازی
+
+```bash
+cp .env.example .env
+# BOT_TOKEN, ADMIN_ID, TELEGRAM_API_ID, TELEGRAM_API_HASH,
+# TELEGRAM_PHONE, SESSION_SECRET را تکمیل کنید.
+python -m app.cli migrate
+python -m app.cli connect
+python -m app.cli seed
+```
+
+حساب را با برنامه رسمی Telegram از قبل وارد گروه آزمایش کنید. Inspector برای لینک خصوصی join خودکار انجام نمی‌دهد.
+
+## ۳. تعیین گروه
+
+```bash
+python -m app.cli target 'https://t.me/+...'
+```
+
+یا داخل ربات مدیریت:
+
+```text
+/target https://t.me/+...
+```
+
+این مرحله با MTProto بررسی می‌کند که link واقعاً برای حساب قابل resolve است و `peer_id/title` را ثبت می‌کند.
+
+## ۴. اسکن واقعی کانال
+
+```bash
+python -m app.cli channel-scan --channel AroxSelf --start-year 2016 --end-year 2026
+```
+
+اسکن با `iter_messages(..., reverse=True)` کل history قابل‌دسترسی را از قدیم به جدید می‌خواند. هر پست با این موارد ذخیره می‌شود:
+
+- post id و URL منبع؛
+- تاریخ ISO واقعی Telegram؛
+- متن کامل؛
+- نوع رسانه؛
+- لینک‌ها و نسخه‌های ذکرشده؛
+- نشان `verified=true` برای داده‌ای که واقعاً با MTProto دیده شده؛
+- command candidateهای استخراج‌شده.
+
+اگر کانال پستی را حذف کرده باشد یا Telegram آن را به حساب نشان ندهد، پروژه نمی‌تواند آن را جعل یا بازیابی کند؛ این محدودیت در تعداد پست‌های run مشخص می‌ماند.
+
+## ۵. تست یک دستور
+
+```bash
+python -m app.cli probe 'panel'
+```
+
+فرآیند probe:
+
+1. ساخت `AuditRun` و `AuditProbe`؛
+2. ارسال متن دقیق با حساب به Lab Group؛
+3. poll کردن message id ارسال‌شده برای کشف edit-in-place؛
+4. خواندن پیام‌های جدید و replyهای مرتبط؛
+5. fingerprint هر state برای حذف تکرار؛
+6. ثبت text/entities/keyboard/media/reactions/reply/edit time؛
+7. محاسبه latency و وضعیت `OBSERVED`، `NO_RESPONSE` یا `FAILED`؛
+8. نگهداری snapshot خام نرمال‌شده در export.
+
+`NO_RESPONSE` به معنی «هیچ تغییر قابل مشاهده در window تعیین‌شده نبود» است، نه این‌که دستور قطعاً وجود ندارد. برای سرویس کند، `AUDIT_OBSERVE_SECONDS` را افزایش دهید.
+
+## ۶. تست کاتالوگ
+
+```bash
+python -m app.cli audit-safe
+```
+
+فقط دستورهایی اجرا می‌شوند که:
+
+- `safety_class == SAFE`؛
+- required argument ندارند؛
+- syntax شامل placeholder یا چند alternative نیست.
+
+بقیه با شمارنده `skipped_items` ثبت می‌شوند. هیچ مقدار user id، لینک، متن یا permission توسط سیستم حدس زده نمی‌شود.
+
+برای دستور آرگومان‌دار، دستور کامل را خودتان با `/run` یا `probe` بنویسید. دستورهای تغییردهنده در منوی تست نیازمند تأیید همان دستور هستند. `DESTRUCTIVE/SPAM/UNSUPPORTED` در موتور batch اجرا نمی‌شوند.
+
+## ۷. منوهای شیشه‌ای
+
+اگر پاسخ یا edit دارای inline keyboard باشد، ساختار ردیف/ستون، متن، نوع دکمه و callback payload ذخیره می‌شود. Inspector callback را خودکار کلیک نمی‌کند، چون callback ناشناخته می‌تواند خرید، حذف، تغییر تنظیمات یا عملیات غیرقابل‌بازگشت انجام دهد.
+
+برای بررسی یک مسیر menu، مدیر می‌تواند command یا callback متناظر را مرحله‌به‌مرحله و آگاهانه اجرا کند؛ هر state جداگانه در evidence باقی می‌ماند.
+
+## ۸. گزارش نهایی
+
+```bash
+python -m app.cli export zip
+```
+
+مسیر پیش‌فرض: `data/exports/export_package.zip`.
+
+وضعیت‌ها را دقیق بخوانید:
+
+- `DOCUMENTED`: فقط در کانال/کاتالوگ دیده شده؛
+- `TESTED_OK`: پاسخ در تست زنده مشاهده شده؛
+- `TESTED_NO_RESPONSE`: ارسال شد ولی پاسخ observable نبود؛
+- `FAILED`: خطای RPC، دسترسی، FloodWait یا خطای دیگر؛
+- `REQUIRES_MANUAL_APPROVAL`: خودکار اجرا نشده است.
+
+## ۹. راه‌اندازی Bot API
+
+```bash
+python -m app.cli run
+```
+
+فرمان‌های عملیاتی:
+
+```text
+/target <group>
+/scan_channel
+/run <exact command>
+/audit_safe
+/audit_status
+/selfbot_panel
+/stats
+```
+
+Bot API هرگز code login یا 2FA password درخواست نمی‌کند. احراز حساب تنها در ترمینال انجام می‌شود.

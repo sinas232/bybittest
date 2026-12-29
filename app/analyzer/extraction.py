@@ -85,21 +85,34 @@ def _flatten_buttons(buttons, row: int = 0) -> list:
                     "type": "unknown",
                     "data_ref": "",
                 }
+                # Telethon exposes a MessageButton wrapper whose low-level
+                # button carries the useful class/data.  Synthetic test
+                # objects generally expose those fields directly.
+                inner = _get(btn, "button", None)
                 btn_name = type(btn).__name__.lower()
+                inner_name = type(inner).__name__.lower() if inner is not None else ""
                 attr_kind = str(_get(btn, "kind", _get(btn, "type", ""))).lower()
-                combined = f"{btn_name} {attr_kind}"
+                combined = f"{btn_name} {inner_name} {attr_kind}"
+                url = _get(btn, "url", "") or _get(inner, "url", "")
+                data = _get(btn, "data", None) or _get(inner, "data", None) or _get(btn, "callback", None)
                 if "url" in combined and "switch" not in combined:
                     entry["type"] = "url"
-                    entry["data_ref"] = _get(btn, "url", "")
-                elif "callback" in combined or "query" in combined:
+                    entry["data_ref"] = url
+                elif "callback" in combined or "query" in combined or data is not None:
                     entry["type"] = "callback"
-                    entry["data_ref"] = "[callback]" if (_get(btn, "data", None) or _get(btn, "callback", None)) else ""
+                    # Callback payloads can disclose internal implementation
+                    # details; keep a non-secret hex representation for exact
+                    # menu reconstruction rather than executing it.
+                    if isinstance(data, bytes):
+                        entry["data_ref"] = data.hex()
+                    else:
+                        entry["data_ref"] = str(data or "[callback]")
                 elif "web" in combined:
                     entry["type"] = "webapp"
-                    entry["data_ref"] = _get(btn, "url", "")
+                    entry["data_ref"] = url
                 elif "switch" in combined and "inline" in combined:
                     entry["type"] = "switch_inline"
-                    entry["data_ref"] = "[switch_inline]"
+                    entry["data_ref"] = str(_get(inner, "query", "") or "[switch_inline]")
                 elif "user" in combined:
                     entry["type"] = "userbot"
                 else:
@@ -172,26 +185,46 @@ def _dimensions_str(media) -> str:
     return ""
 
 
+def extract_reactions(msg) -> list[dict]:
+    """Best-effort normalized reaction counters (Telethon or dict input)."""
+    raw = _get(msg, "reactions", None)
+    results = _get(raw, "results", raw if isinstance(raw, list) else []) or []
+    out = []
+    for item in results:
+        reaction = _get(item, "reaction", item)
+        emoticon = _get(reaction, "emoticon", "")
+        document_id = _get(reaction, "document_id", None)
+        out.append({
+            "emoji": emoticon,
+            "custom_emoji_id": int(document_id) if document_id else None,
+            "count": int(_get(item, "count", 0) or 0),
+            "chosen": bool(_get(item, "chosen", False)),
+        })
+    return out
+
+
 def extract_message(msg) -> dict:
     result = {
         "text": extract_text(msg),
         "entities": extract_entities(msg),
         "keyboard": extract_keyboard(msg),
         "media": extract_media(msg),
+        "reactions": extract_reactions(msg),
         "from_user_id": _get(msg, "sender_id", _get(msg, "author_id", None)),
         "chat_id": _get(msg, "chat_id", None),
         "message_id": _get(msg, "id", None),
         "timestamp": _get(msg, "date", None) or _get(msg, "created_at", None),
-        "edited_at": _get(msg, "edited_at", None) or _get(msg, "edited", None),
+        "edited_at": _get(msg, "edit_date", None) or _get(msg, "edited_at", None) or _get(msg, "edited", None),
         "reply_to_message_id": _get(msg, "reply_to_msg_id", _get(msg, "reply_to", None)),
     }
     # serialize timestamps (may be datetime or epoch)
-    ts = result["timestamp"]
-    if ts is not None and not isinstance(ts, str):
-        try:
-            result["timestamp"] = ts.isoformat()
-        except Exception:
-            result["timestamp"] = str(ts)
+    for key in ("timestamp", "edited_at"):
+        ts = result[key]
+        if ts is not None and not isinstance(ts, str):
+            try:
+                result[key] = ts.isoformat()
+            except Exception:
+                result[key] = str(ts)
     return result
 
 

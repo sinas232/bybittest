@@ -27,6 +27,7 @@ from app.database import crud
 from app.database.base import (
     ConnectedBots, Commands, Menus, Messages, MediaFiles, SystemLogs, DatabaseVersion,
     InteractionSessions, ChannelPublication, HistoricalVersion, PublicationCommand, SourceReference,
+    AuditTarget, AuditRun, AuditProbe,
 )
 from app.database.session import get_session, init_db
 from app.security.auth import is_authorized, record_seen
@@ -41,7 +42,24 @@ from app.exports.exporter import export_zip, export_json, export_csv, export_htm
 logger = logging.getLogger(__name__)
 
 PER_PAGE = 8
-APPROVAL_SET: set[int] = set()
+APPROVAL_SET: set[tuple[int, int]] = set()  # (admin user id, command id), one-shot
+BACKGROUND_AUDITS: set[asyncio.Task] = set()
+
+
+def _track_task(task: asyncio.Task) -> None:
+    """Keep background audits alive and surface failures in the application log."""
+    BACKGROUND_AUDITS.add(task)
+
+    def done(completed: asyncio.Task):
+        BACKGROUND_AUDITS.discard(completed)
+        try:
+            completed.result()
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.exception("background audit failed")
+
+    task.add_done_callback(done)
 
 
 class BotState:
@@ -412,47 +430,124 @@ def create_dispatcher(rate_limiter: RateLimiter | None = None):
         await message.answer(f"🛡 مدیران ({len(admins)})\n\n{ids}", parse_mode="HTML")
 
     # ------------------------------------------------------------------
-    # Self-bot (group) commands — the authorized account's commands
+    # Live observer.  It controls the connected account; it does NOT run a
+    # second/self-made selfbot.  The existing Arox service reacts in the lab
+    # group and this controller records the result.
     # ------------------------------------------------------------------
+
+    @dp.message(F.text.startswith("/target ") | (F.text == "/target"))
+    async def cmd_target(message: Message):
+        text = (message.text or "").strip()
+        if text == "/target":
+            await message.answer("فرمت: <code>/target &lt;group-link-or-id&gt;</code>", parse_mode="HTML")
+            return
+        peer = text[len("/target"):].strip()
+        try:
+            from app.audit import AuditService
+            async with AuditService() as service:
+                info = await service.set_target(peer, created_by=message.from_user.id)
+            await message.answer(
+                f"✅ گروه آزمایش تأیید شد: <b>{html.escape(info.title)}</b>\n"
+                f"شناسه: <code>{info.peer_id}</code>", parse_mode="HTML",
+            )
+        except Exception as exc:
+            await message.answer(f"⚠️ تعیین گروه ناموفق بود: {html.escape(str(exc))}", parse_mode="HTML")
 
     @dp.message(F.text.startswith("/run ") | (F.text == "/run"))
     async def cmd_run(message: Message):
         text = (message.text or "").strip()
         if text == "/run":
             await message.answer(
-                "🔧 <b>دستور اجرا</b>\n\n"
-                "فرمت: <code>/run &lt;دستور&gt;</code>\n"
-                "مثال: <code>/run ping</code> یا <code>/run RANDNUM100-200</code>\n\n"
-                "<i>SAFE → اجرا خودکار در گروه | GATED → در گروه تأیید می‌شوید | EXCLUDED → رد می‌شود</i>",
+                "🔬 <b>پروب زنده</b>\n\n"
+                "فرمت: <code>/run &lt;دستور دقیق&gt;</code>\n"
+                "پیام توسط همان حساب در گروه آزمایش ارسال می‌شود؛ ویرایش‌ها، پاسخ‌ها، دکمه‌ها، رسانه و زمان ثبت می‌شوند.\n\n"
+                "⚠️ این اجرای دستی است؛ دستور تغییردهنده یا مخرب را فقط اگر اثرش را می‌دانید ارسال کنید.",
                 reply_markup=_back_keyboard(), parse_mode="HTML",
             )
             return
-        cmd_text = text[len("/run"):].strip()
-        from app.bot import selfbot_bridge
-        result = await selfbot_bridge.run_selfbot_command(cmd_text)
+        command = text[len("/run"):].strip()
+        from app.audit import AuditService
+        try:
+            async with AuditService() as service:
+                result = await service.probe(
+                    command, safety_class="MANUAL", requested_by=message.from_user.id,
+                )
+            body = result.response_text or result.error or "در بازه مشاهده پاسخی دیده نشد."
+            await message.answer(
+                f"🔬 <b>پروب #{result.probe_id}</b> — {result.status}\n"
+                f"زمان مشاهده: {result.latency_ms or 0} ms\n"
+                f"تعداد وضعیت‌های ثبت‌شده: {len(result.snapshots or [])}\n\n"
+                f"{html.escape(body)[:2500]}", parse_mode="HTML",
+            )
+        except Exception as exc:
+            await message.answer(f"⚠️ پروب اجرا نشد: {html.escape(str(exc))}", parse_mode="HTML")
+
+    @dp.message(F.text == "/scan_channel")
+    async def cmd_scan_channel(message: Message):
+        await message.answer("🕰 اسکن زندهٔ همه پست‌های قابل‌دسترسی @AroxSelf از ۲۰۱۶ تا ۲۰۲۶ شروع شد.")
+
+        async def work():
+            from app.audit import AuditService
+            try:
+                async with AuditService() as service:
+                    run_id = await service.scan_channel(
+                        get_settings().target_channel_username, 2016, 2026,
+                        requested_by=message.from_user.id,
+                    )
+                await message.answer(f"✅ اسکن کانال کامل شد — اجرای <code>#{run_id}</code>", parse_mode="HTML")
+            except Exception as exc:
+                await message.answer(f"⚠️ اسکن کانال شکست خورد: {html.escape(str(exc))}", parse_mode="HTML")
+
+        _track_task(asyncio.create_task(work()))
+
+    @dp.message(F.text == "/audit_safe")
+    async def cmd_audit_safe(message: Message):
         await message.answer(
-            f"📤 <b>نتیجه (در گروه ارسال شد)</b>\n\n{html.escape(result)[:1800]}",
-            reply_markup=_back_keyboard(), parse_mode="HTML",
+            "🧪 تست ترتیبی فقط برای دستورات SAFE و بدون آرگومان شروع شد. "
+            "دستورات ناشناخته، تغییردهنده، مخرب و نیازمند آرگومان خودکار اجرا نمی‌شوند."
         )
 
-    @dp.message(F.text == "/selfbot_status")
-    async def cmd_selfbot_status(message: Message):
-        from app.bot import selfbot_bridge
-        running = selfbot_bridge.is_running()
-        status = "✅ فعال" if running else "⛔ غیرفعال"
+        async def work():
+            from app.audit import AuditService
+            try:
+                async with AuditService() as service:
+                    run_id = await service.run_safe_catalogue(requested_by=message.from_user.id)
+                await message.answer(f"✅ تست ایمن کامل شد — اجرای <code>#{run_id}</code>", parse_mode="HTML")
+            except Exception as exc:
+                await message.answer(f"⚠️ تست ایمن شکست خورد: {html.escape(str(exc))}", parse_mode="HTML")
+
+        _track_task(asyncio.create_task(work()))
+
+    @dp.message((F.text == "/audit_status") | (F.text == "/selfbot_status"))
+    async def cmd_audit_status(message: Message):
+        with get_session() as db:
+            target = db.execute(
+                select(AuditTarget).where(AuditTarget.is_active.is_(True)).order_by(AuditTarget.id.desc())
+            ).scalars().first()
+            run = db.execute(select(AuditRun).order_by(AuditRun.id.desc())).scalars().first()
+        target_line = f"{html.escape(target.title)} (<code>{target.peer_id}</code>)" if target else "—"
+        run_line = (f"#{run.id} {run.run_type} — {run.status} — "
+                    f"{run.completed_items}/{run.total_items}") if run else "—"
         await message.answer(
-            f"🤖 <b>خودبات گروه</b>\nوضعیت: {status}\n\n{selfbot_bridge.catalogue_snapshot()}",
-            reply_markup=_back_keyboard(), parse_mode="HTML",
+            f"🔬 <b>وضعیت مشاهده‌گر</b>\nگروه آزمایش: {target_line}\nآخرین اجرا: {run_line}",
+            parse_mode="HTML",
         )
 
     @dp.message(F.text == "/selfbot_panel")
     async def cmd_selfbot_panel(message: Message):
-        from app.bot import selfbot_bridge
-        result = await selfbot_bridge.run_selfbot_command("panel")
-        await message.answer(
-            f"📤 <b>پنل</b>\n\n{html.escape(result)[:1800]}",
-            reply_markup=_back_keyboard(), parse_mode="HTML",
-        )
+        # Backwards-compatible alias: observe the real panel command instead
+        # of rendering the local imitation that older revisions shipped.
+        from app.audit import AuditService
+        try:
+            async with AuditService() as service:
+                result = await service.probe("panel", safety_class="MANUAL", requested_by=message.from_user.id)
+            body = result.response_text or "پنل در بازه مشاهده پاسخ متنی نداشت؛ جزئیات در آرشیو ذخیره شد."
+            await message.answer(
+                f"🔬 <b>پنل واقعی — پروب #{result.probe_id}</b>\n\n{html.escape(body)[:2500]}",
+                parse_mode="HTML",
+            )
+        except Exception as exc:
+            await message.answer(f"⚠️ پروب پنل اجرا نشد: {html.escape(str(exc))}", parse_mode="HTML")
 
     @dp.callback_query(F.data.startswith("section:"))
     async def section_cb(query: CallbackQuery):
@@ -519,7 +614,7 @@ def create_dispatcher(rate_limiter: RateLimiter | None = None):
         except ValueError:
             await query.answer()
             return
-        APPROVAL_SET.add(cmd_id)
+        APPROVAL_SET.add((query.from_user.id, cmd_id))
         await _run_test(query, cmd_id)
 
     @dp.callback_query(F.data.startswith("test:"))
@@ -535,10 +630,13 @@ def create_dispatcher(rate_limiter: RateLimiter | None = None):
             await query.answer("❌ دستور یافت نشد", show_alert=True)
             return
         safety = (cmd.safety_class or "UNKNOWN").upper()
+        if any(bool(a.get("required", True)) for a in cmd.arguments_list):
+            await query.answer("این دستور آرگومان لازم دارد؛ با /run و مقدار دقیق اجرا کنید", show_alert=True)
+            return
         if safety in ("DESTRUCTIVE", "SPAM", "UNSUPPORTED"):
             await query.answer("⛔ این دستور هرگز به‌صورت خودکار اجرا نمی‌شود", show_alert=True)
             return
-        if safety == "REQUIRES_APPROVAL" and cmd_id not in APPROVAL_SET:
+        if safety in ("REQUIRES_APPROVAL", "UNKNOWN") and (query.from_user.id, cmd_id) not in APPROVAL_SET:
             await query.message.answer(
                 f"⚠️ دستور <b>{html.escape(cmd.name)}</b> تغییردهنده حساب است.\n"
                 "آیا مطمئن هستید؟ (این تأیید فقط برای این دستور است)",
@@ -563,13 +661,26 @@ def create_dispatcher(rate_limiter: RateLimiter | None = None):
             if not cmd:
                 await query.answer("❌ دستور یافت نشد", show_alert=True)
                 return
+            APPROVAL_SET.discard((query.from_user.id, cmd_id))
 
-            async def dry_executor(key, args):
-                return {"ok": False, "text": "",
-                        "error": "Dry-run: the authorized Telegram account is not connected. "
-                                 "No command was sent. Connect the account via the secure terminal wizard first."}
+            async def live_executor(key, args):
+                from app.audit import AuditService
+                # The catalogue UI supplies exact syntax. Required arguments
+                # are not guessed; those commands remain manual /run probes.
+                command_text = cmd.original_syntax or key
+                async with AuditService() as service:
+                    result = await service.probe(
+                        command_text, command_id=cmd.id,
+                        safety_class=cmd.safety_class,
+                        requested_by=query.from_user.id,
+                    )
+                return {
+                    "ok": result.status == "OBSERVED",
+                    "text": result.response_text,
+                    "error": result.error or ("No response observed" if result.status == "NO_RESPONSE" else ""),
+                }
 
-            outcome = await run_command_test(db, cmd, dry_executor,
+            outcome = await run_command_test(db, cmd, live_executor,
                                              approved=True, executed_by=query.from_user.id)
             await query.message.answer(
                 f"🧪 نتیجه تست <b>{html.escape(cmd.name)}</b>\n\n"
@@ -641,9 +752,12 @@ def main():
         await bot.set_my_commands([
             {"command": "start", "description": "منوی اصلی"},
             {"command": "help", "description": "راهنما"},
-            {"command": "run", "description": "اجرای دستوری در گروه"},
-            {"command": "selfbot_status", "description": "وضعیت خودبات گروه"},
-            {"command": "selfbot_panel", "description": "ارسال پنل به گروه"},
+            {"command": "target", "description": "تعیین گروه آزمایش"},
+            {"command": "run", "description": "پروب یک دستور واقعی"},
+            {"command": "scan_channel", "description": "اسکن زنده کانال ۲۰۱۶ تا ۲۰۲۶"},
+            {"command": "audit_safe", "description": "تست خودکار دستورات ایمن"},
+            {"command": "audit_status", "description": "وضعیت آخرین بررسی"},
+            {"command": "selfbot_panel", "description": "بررسی پنل واقعی"},
             {"command": "status", "description": "وضعیت حساب"},
             {"command": "stats", "description": "آمار"},
             {"command": "export", "description": "خروجی کامل"},
@@ -651,16 +765,9 @@ def main():
             {"command": "monitor", "description": "مانیتور زنده"},
             {"command": "admins", "description": "مشاهده مدیران"},
         ])
-        # start the authorized-group self-bot in the background
-        try:
-            from app.bot.selfbot_bridge import start_selfbot
-            started = await start_selfbot()
-            if started:
-                print("✅ خودبات گروه فعال شد")
-            else:
-                print("⚠️ خودبات گروه فعال نشد — برای احراز حساب، python -m app.selfbot را اجرا کنید")
-        except Exception as e:
-            print(f"⚠️ خودبات گروه: {e}")
+        # Important: no local selfbot runner is started.  The connected account
+        # already has the service under examination attached; this process is
+        # only its controller/observer.
         await dp.start_polling(bot)
 
     _asyncio.run(_setup())

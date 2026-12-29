@@ -47,7 +47,9 @@ def test_extract_entities_and_keyboard():
     assert flat[0]["type"] == "url"
     assert flat[0]["data_ref"] == "https://example.com"
     assert flat[1]["type"] == "callback"
-    assert flat[1]["data_ref"] == "[callback]"
+    # Live audits preserve the callback payload for exact menu reconstruction;
+    # the observer never clicks it automatically.
+    assert flat[1]["data_ref"] == "cb_data"
 
 
 def test_extract_emoji_wording():

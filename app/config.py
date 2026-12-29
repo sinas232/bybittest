@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     rate_limit_contacts: int = 30
     rate_limit_commands: int = 60
 
+    # Live audit observation (conservative defaults to avoid Telegram flood limits)
+    audit_observe_seconds: float = 8.0
+    audit_poll_interval: float = 1.0
+    audit_command_delay: float = 3.0
+
     # Optional internal API
     api_enabled: bool = False
     api_host: str = "0.0.0.0"

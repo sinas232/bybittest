@@ -11,7 +11,7 @@ from app.database.base import (
     Administrators, TelegramAccounts, ConnectedBots, Commands, CommandArguments,
     CommandTests, InteractionSessions, InteractionEvents, Messages, Keyboards,
     KeyboardRows, KeyboardButtons, Menus, MenuRelationships, MediaFiles,
-    SystemLogs, Exports, DatabaseVersion, json_load,
+    SystemLogs, Exports, DatabaseVersion, AuditTarget, AuditRun, AuditProbe, json_load,
 )
 
 
@@ -329,6 +329,9 @@ def stats(db: Session) -> dict:
         "menus": db.execute(select(func.count()).select_from(Menus)).scalar() or 0,
         "exports": db.execute(select(func.count()).select_from(Exports)).scalar() or 0,
         "sessions": db.execute(select(func.count()).select_from(InteractionSessions)).scalar() or 0,
+        "audit_targets": db.execute(select(func.count()).select_from(AuditTarget)).scalar() or 0,
+        "audit_runs": db.execute(select(func.count()).select_from(AuditRun)).scalar() or 0,
+        "audit_probes": db.execute(select(func.count()).select_from(AuditProbe)).scalar() or 0,
     }
 
 

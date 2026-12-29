@@ -15,7 +15,10 @@ from datetime import datetime
 from pathlib import Path
 
 from app.database import crud
-from app.database.base import Messages, KeyboardButtons, CommandTests, SystemLogs
+from app.database.base import (
+    Messages, KeyboardButtons, CommandTests, SystemLogs,
+    AuditTarget, AuditRun, AuditProbe, ChannelPublication,
+)
 from app.database.session import get_session
 
 logger = logging.getLogger(__name__)
@@ -80,9 +83,45 @@ def _export_payload(db) -> dict:
             "entities": json.loads(msg.entities_json or "[]"),
         })
 
+    targets = [{
+        "id": row.id, "peer_ref": row.peer_ref, "peer_id": row.peer_id,
+        "title": row.title, "is_active": row.is_active,
+        "verified_at": row.verified_at.isoformat() if row.verified_at else None,
+    } for row in db.execute(select(AuditTarget)).scalars().all()]
+    runs = [{
+        "id": row.id, "run_type": row.run_type, "status": row.status,
+        "target_id": row.target_id, "total_items": row.total_items,
+        "completed_items": row.completed_items, "succeeded_items": row.succeeded_items,
+        "failed_items": row.failed_items, "skipped_items": row.skipped_items,
+        "options": json.loads(row.options_json or "{}"),
+        "summary": json.loads(row.summary_json or "{}"), "error": row.error_info,
+        "started_at": row.started_at.isoformat() if row.started_at else None,
+        "finished_at": row.finished_at.isoformat() if row.finished_at else None,
+    } for row in db.execute(select(AuditRun)).scalars().all()]
+    probes = [{
+        "id": row.id, "run_id": row.run_id, "command_id": row.command_id,
+        "command_text": row.command_text, "safety_class": row.safety_class,
+        "status": row.status, "sent_message_id": row.sent_message_id,
+        "latency_ms": row.latency_ms, "response_text": row.response_text,
+        "snapshots": json.loads(row.snapshots_json or "[]"), "error": row.error_info,
+    } for row in db.execute(select(AuditProbe)).scalars().all()]
+    publications = [{
+        "post_id": row.post_id, "channel": row.channel,
+        "published_date_iso": row.published_date_iso, "category": row.category,
+        "text": row.text, "version": row.version,
+        "features": json.loads(row.features_json or "[]"),
+        "links": json.loads(row.links_json or "[]"),
+        "source_url": row.source_url, "verified": row.verified,
+    } for row in db.execute(select(ChannelPublication)).scalars().all()]
+
     return {
         "exported_at": datetime.utcnow().isoformat(),
+        "evidence_notice": "Live observations are exact snapshots; DOCUMENTED commands have not necessarily been tested.",
         "stats": stats,
+        "targets": targets,
+        "audit_runs": runs,
+        "audit_probes": probes,
+        "channel_publications": publications,
         "bots": bots,
         "commands": commands,
         "messages": messages,
@@ -207,7 +246,7 @@ footer {{ text-align:center; color:#888; font-size:13px; margin-top:30px; }}
 <tbody>{table}</tbody></table>
 <h2>🗄 ستون وضعیت تست</h2>
 <ul><li>DOCUMENTED: مستندات عمومی (تست نشده)</li><li>TESTED_OK: تست موفق (فقط با دسترسی مجاز)</li><li>TESTED_ERRORS: خطا در تست</li><li>REQUIRES_MANUAL_APPROVAL: نیاز به تأیید دستی</li><li>UNSUPPORTED: نامعتبر برای خودکارسازی</li></ul>
-<footer>⚠️ این گزارش از مستندات عمومی ساخته شده و تست واقعی انجام نشده است.</footer>
+<footer>وضعیت هر ردیف را بررسی کنید: DOCUMENTED فقط مستند است؛ TESTED_* از مشاهده زنده می‌آید.</footer>
 </body></html>"""
         path = target_dir / "report.html"
         path.write_text(html_doc, encoding="utf-8")

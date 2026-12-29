@@ -343,6 +343,81 @@ class DatabaseVersion(Base):
     applied_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class AuditTarget(Base):
+    """The one group in which the connected account's existing selfbot is observed.
+
+    ``peer_ref`` is a Telegram username, numeric id or invite link.  It is not
+    a credential.  The controller never installs a second selfbot in this
+    group; it only sends probes and records what the already-attached service
+    does to those messages.
+    """
+
+    __tablename__ = "audit_targets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    peer_ref: Mapped[str] = mapped_column(String(512), nullable=False)
+    peer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    title: Mapped[str] = mapped_column(String(256), default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AuditRun(Base):
+    """One reproducible channel scan or live command-probing run."""
+
+    __tablename__ = "audit_runs"
+    __table_args__ = (Index("ix_audit_runs_status", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_type: Mapped[str] = mapped_column(String(32), default="probe")  # channel_scan|probe
+    status: Mapped[str] = mapped_column(String(32), default="PENDING")
+    target_id: Mapped[int | None] = mapped_column(ForeignKey("audit_targets.id"), nullable=True)
+    requested_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_items: Mapped[int] = mapped_column(Integer, default=0)
+    completed_items: Mapped[int] = mapped_column(Integer, default=0)
+    succeeded_items: Mapped[int] = mapped_column(Integer, default=0)
+    failed_items: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_items: Mapped[int] = mapped_column(Integer, default=0)
+    options_json: Mapped[str] = mapped_column(Text, default="{}")
+    summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    error_info: Mapped[str] = mapped_column(Text, default="")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    probes: Mapped[list["AuditProbe"]] = relationship(
+        back_populates="run", cascade="all, delete-orphan"
+    )
+
+
+class AuditProbe(Base):
+    """Exact evidence for one command sent by the connected user account."""
+
+    __tablename__ = "audit_probes"
+    __table_args__ = (
+        Index("ix_audit_probes_run", "run_id"),
+        Index("ix_audit_probes_command", "command_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("audit_runs.id"), nullable=False)
+    command_id: Mapped[int | None] = mapped_column(ForeignKey("commands.id"), nullable=True)
+    command_text: Mapped[str] = mapped_column(Text, nullable=False)
+    safety_class: Mapped[str] = mapped_column(String(32), default="UNKNOWN")
+    status: Mapped[str] = mapped_column(String(32), default="PENDING")
+    sent_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_text: Mapped[str] = mapped_column(Text, default="")
+    snapshots_json: Mapped[str] = mapped_column(Text, default="[]")
+    error_info: Mapped[str] = mapped_column(Text, default="")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    run: Mapped["AuditRun"] = relationship(back_populates="probes")
+
+
 class ChannelPublication(Base):
     """One row per @AroxSelf channel publication (post).
 

@@ -1,164 +1,152 @@
-# 🤖 مرکز مدیریت استبیوت / میدلین
-## Telegram Selfbot / Midline Management System
+# 🔬 Arox Live Inspector
+## کنترل حساب تلگرام، تست ربات میدلاینِ متصل و استخراج شواهد واقعی
 
-**نوع:** سیستم مدیریت و بررسی یک حساب مجاز تلگرام و ربات میدلین
-**مبنای مستندات:** کانال عمومی `@AroxSelf` (پست 696) — [t.me/AroxSelf/696](https://t.me/AroxSelf/696)
-**زبان رابط گرافیکی و مستندات:** فارسی (RTL)
-**مسیر پیش‌فرض:** SQLite برای توسعه — PostgreSQL برای محیط تولید
+این پروژه **خودِ ربات میدلاین یا یک کپی محلی از Arox نیست**. معماری درست پروژه این است:
 
----
+```text
+مدیر ──Bot API──> ربات مدیریت
+                       │
+                       │ نشست رمز‌شده MTProto
+                       ▼
+                حساب تلگرام شما  ──پیام دستور──> گروه آزمایش
+                       │                         │
+                       └──── ویرایش/پاسخ واقعیِ سلف‌بات Arox
+                                      │
+                                      ▼
+                         ثبت متن، منو، دکمه، رسانه، زمان و تاریخچه
+```
 
-## ⚠️ وضعیت صادقانه و محدودیت‌ها
+حساب تلگرام از قبل به سرویس سلف‌بات/میدلاین متصل است. Inspector فقط همان حساب را کنترل می‌کند، دستور را در گروه تعیین‌شده می‌فرستد و هر چیزی را که واقعاً دیده می‌شود ثبت می‌کند. در اجرای Bot API هیچ selfbot محلی دیگری نصب یا راه‌اندازی نمی‌شود.
 
-این سیستم **خود را به عنوان یک ابزار فعالِ بازیابی و تستِ ربات نمی‌گذارد.** واقعیت‌ها به ترتیب:
+## قابلیت‌های اصلی
 
-1. **حساب مجاز:** بخش MTProto (حساب کاربری مجاز) نیازمند `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` / `TELEGRAM_PHONE` و تأییدِ دستی شماست. تا وقتی که حساب شما به‌طور ایمن متصل نشود، هیچ دستوری توسط ربات اجرا نمی‌شود و همه دستورات به‌صورت `DOCUMENTED` ثبت می‌شوند.
-2. **گروه منحصر‌به‌فرد:** گروه‌ای که با لینک دعوت `t.me/+U8kNewgHdnAxMWE1` داده شده است، **خصوصی** است و بدون اعتبارهای صاحب گروه قابل پیوستن یا تست نیست. این سیستم به‌هیچ‌وجه به این دسترسی دست‌کاری (bypass) نمی‌شود — **این محدودیت واقعی است و گزارش می‌شود.**
-3. **تست دستورات:** تست‌های فعلی **موک‌شده (mocked)** هستند و هرگز نباید به عنوان «تست واقعی» تلقی شوند. هیچ کدی که به تلگرام متصل می‌شود بدون دسترسی تأییدشده و بدون اجرای واقعی نیست.
-4. همه دستورات کاتالوگ به‌صورت `DOCUMENTED` ثبت شده‌اند، نه `TESTED`.
+- اتصال امن یک حساب مجاز با Telethon و نگهداری Session به‌صورت Fernet؛
+- تعیین و راستی‌آزمایی گروه آزمایش با لینک، username یا chat id؛
+- اسکن زنده تمام پست‌های قابل‌دسترسی `@AroxSelf` در بازهٔ ۲۰۱۶ تا ۲۰۲۶؛
+- استخراج و به‌روزرسانی کاتالوگ دستورات از متن واقعی کانال؛
+- ارسال یک دستور دقیق با همان حساب و مشاهدهٔ bounded آن؛
+- ثبت تمام stateهای پیام (قبل/بعد از edit)، reply، پیام جدید، entity، keyboard، callback payload، media metadata، reaction و latency؛
+- تست ترتیبی خودکار فقط برای دستورات `SAFE` و بدون آرگومان؛
+- تست تکی دستورات تغییردهنده فقط با اقدام صریح مدیر؛
+- خروجی JSON/HTML/CSV/ZIP شامل runها، probeها، snapshotها و تاریخ کانال؛
+- رابط مدیریت فارسی و محدود به Telegram numeric admin id.
 
----
+> واقعیت مهم: دادهٔ ۲۰۱۶–۲۰۲۶ فقط وقتی «کامل و واقعی» است که دستور اسکن زنده با حساب دارای دسترسی اجرا شود. دادهٔ seed آفلاین صرفاً مرجع `DOCUMENTED` است و هرگز با `TESTED` یکی محسوب نمی‌شود.
 
-## 🧭 کتابخانه معماری
-
-این سیستم از دو بخش مستقل تشکیل شده است:
-
-| بخش | טכנולוגיה | نقش |
-|---|---|---|
-| **A. ربات مدیریتی** | Bot API (aiogram 3) + FastAPI | رابط مدیریت فارسی — ۱۶ بخش |
-| **B. حساب مجاز** | MTProto (Telethon) | ارتباط امن با حساب مجاز تلگرام |
-
-⚠️ **هر دو بخش جدا از یکدیگر هستند.** داده‌ها هرگز بین آن‌ها به دست دیگران لو نمی‌روند. ربات مدیریتی **Never** رمز عبور، کد ورود، نشست، یا دیتاهای حساس را نمایش نمی‌دهد.
-
-### ۱۶ بخش گرافیکی ربات مدیریت (فارسی)
-
-| # | بخش | وضعیت |
-|---|---|---|
-| 1 | 🔐 اتصال حساب | ✅ (ویزارد ترمینال) |
-| 2 | 📊 وضعیت حساب | ✅ |
-| 3 | 🤖 اطلاعات ربات میدلین | ✅ |
-| 4 | 🔍 کشف دستورات | ✅ |
-| 5 | 🧪 تست دستورات | ✅ (فقط روی دستورات مجاز) |
-| 6 | 🌳 کشف منوها | ✅ |
-| 7 | 🗃 آرشیو پاسخ‌ها | ✅ |
-| 8 | 🖼 آرشیو رسانه‌ای | ✅ |
-| 9 | 📈 گزارش‌های تحلیل | ✅ |
-| 10 | 👁 مانیتور زنده | ✅ |
-| 11 | 🗄 مدیریت دیتابیس | ✅ |
-| 12 | 📤 مرکز خروجی‌ها | ✅ (JSON/HTML/CSV/ZIP) |
-| 13 | ⚙️ تنظیمات سیستم | ✅ |
-| 14 | 🛡 امنیت و مدیران | ✅ |
-| 15 | 📜 لاگ‌ها | ✅ |
-| 16 | ❓ راهنما | ✅ |
-
----
-
-## 🚀 راه‌اندازی سریع
+## نصب سریع
 
 ```bash
-# ۱) ایجاد محیط مجازی (Python 3.11+؛ اندیس ۳.۱۲+ پیشنهادی برای تولید)
 python3 -m venv .venv
 source .venv/bin/activate
-
-# ۲) نصب وابستگی‌ها
 pip install -r requirements.txt
-
-# ۳) پیکربندی
 cp .env.example .env
-# ویرایش .env (BOT_TOKEN، ADMIN_ID، SESSION_SECRET، TELEGRAM_*)
+```
 
-# ۴) ایجاد جداول دیتابیس
+در `.env` حداقل این متغیرها را وارد کنید:
+
+```dotenv
+BOT_TOKEN=...
+ADMIN_ID=123456789
+TELEGRAM_API_ID=...
+TELEGRAM_API_HASH=...
+TELEGRAM_PHONE=+...
+SESSION_SECRET=...
+TARGET_CHANNEL_USERNAME=AroxSelf
+```
+
+کلید Fernet:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+سپس:
+
+```bash
 python -m app.cli migrate
-
-# ۵) پر کردن کاتالوگ از مستندات عمومی (همه DOCUMENTED هستند)
+python -m app.cli connect
 python -m app.cli seed
-
-# ۶) اجرا
 python -m app.cli run
 ```
 
-برای ساخت خروجی:
+کد ورود و رمز دومرحله‌ای فقط در ترمینال امن وارد می‌شوند؛ ربات مدیریت آن‌ها را درخواست یا ذخیره نمی‌کند.
+
+## گردش کار صحیح
+
+### از Bot API
+
+```text
+/target https://t.me/+GROUP_INVITE   تعیین گروهی که حساب از قبل عضو آن است
+/scan_channel                        خواندن زنده @AroxSelf از 2016 تا 2026
+/run panel                           تست یک دستور دقیق و ثبت نتیجه واقعی
+/audit_safe                          تست خودکار فقط SAFEهای بدون آرگومان
+/audit_status                        پیشرفت/نتیجه آخرین اجرا
+/selfbot_panel                       alias برای مشاهده دستور واقعی panel
+/export                              راهنمای خروجی
+```
+
+### از CLI
 
 ```bash
-python -m app.cli export zip   # یا json / html / csv
+python -m app.cli target 'https://t.me/+GROUP_INVITE'
+python -m app.cli channel-scan --channel AroxSelf --start-year 2016 --end-year 2026
+python -m app.cli probe 'panel'
+python -m app.cli audit-safe
+python -m app.cli export zip
 ```
 
----
+لینک خصوصی باعث join مخفیانه نمی‌شود. حساب باید قبلاً با Telegram عضو گروه شده باشد؛ Inspector فقط عضویت را راستی‌آزمایی می‌کند.
 
-## 📂 ساختار پروژه
+## مدل تست و ایمنی
 
-```
-├── app/
-│   ├── bot/          # ربات مدیریتی (aiogram 3) — رابط فارسی
-│   ├── mtproto/      # اتصال حساب مجاز (Telethon + Fernet)
-│   ├── discovery/    # استخراج دستورات از مستندات عمومی
-│   ├── analyzer/     # استخراج متن/دکمه/رسانه از پیام‌ها
-│   ├── testing/      # موتور تست دستورات (قطعی/تأییدشده)
-│   ├── menus/        # بازسازی درخت منو
-│   ├── archive/      # آرشیو پاسخ‌ها
-│   ├── exports/      # خروجی JSON/HTML/CSV/ZIP
-│   ├── monitoring/   # مانیتور زنده (فقط برای حساب مجاز)
-│   ├── database/     # SQLAlchemy + Alembic
-│   ├── security/     # رمزنگاری، احراز هویت، محدودیت نرخ
-│   ├── cli/          # خط فرمان (migrate/seed/export/monitor/run)
-│   ├── api/          # FastAPI اختیاری (وضعیت/سلامت/اطلاعات)
-│   └── ...
-├── migrations/        # Alembic (نسخه ۱)
-├── scripts/           # نصب Ubuntu + systemd
-├── tests/             # تست‌های موک‌شده
-└── docs/              # مستندات (فارسی)
+| نوع | اجرای گروهی خودکار | اجرای دستی |
+|---|---:|---:|
+| `SAFE` بدون آرگومان | بله، ترتیبی و rate-limited | بله |
+| `SAFE` با آرگومان | خیر؛ آرگومان حدس زده نمی‌شود | بله |
+| `REQUIRES_APPROVAL` | خیر | فقط اقدام صریح مدیر |
+| `UNKNOWN` | خیر | فقط اقدام صریح مدیر |
+| `DESTRUCTIVE` / `SPAM` / `UNSUPPORTED` | هرگز | در UI کاتالوگ مسدود؛ `/run` مسئولیت آگاهانه مدیر است |
+
+برای جلوگیری از FloodWait، زمان مشاهده و فاصلهٔ دستورها قابل تنظیم است:
+
+```dotenv
+AUDIT_OBSERVE_SECONDS=8
+AUDIT_POLL_INTERVAL=1
+AUDIT_COMMAND_DELAY=3
 ```
 
----
+## خروجی شواهد
 
-## 🛡 اصول امنیتی (خلاصه)
+`export_full.json` شامل این بخش‌هاست:
 
-- احراز هویت **فقط** با شناسه عددی Telegram؛ تسک نام‌گذاری از `@username` به‌عنوان اصالت ممنوع است.
-- نشست‌های MTProto به‌صورت رمزشده (Fernet) در دیتابیس نگه‌داری می‌شوند؛ هرگز در لاگ‌ها نه هرگز در خروجی‌ها.
-- دستورات مخرب (DESTRUCTIVE)/SPAM **هرگز** به‌صورت خودکار اجرا نمی‌شوند.
-- دستورات تغییردهنده حساب (REQUIRES_APPROVAL) فقط با تأیید صریح اجرا می‌شوند.
-- همه اقدام‌ها در لاگ‌های سیستم ثبت می‌شوند.
+- `channel_publications`: پست‌های واقعی، تاریخ، متن، نسخه و لینک منبع؛
+- `commands`: مستندات، safety class، نتیجه و پاسخ واقعی؛
+- `audit_runs`: وضعیت، پیشرفت، موفق/ناموفق/skip؛
+- `audit_probes`: متن دقیق دستور، message id، latency و همه snapshotها؛
+- `messages`: آرشیو نرمال‌شده؛
+- `targets`: گروه‌های آزمایش بدون هیچ credential.
 
-جزئیات کامل: [SECURITY.md](docs/SECURITY.md)
+Session، کد ورود، رمز 2FA، API hash و token در خروجی قرار نمی‌گیرند.
 
----
-
-## 📚 مستندات کامل
-
-| سند | توضیح |
-|---|---|
-| [docs/INSTALL.md](docs/INSTALL.md) | نصب (توسعه/Docker/systemd) |
-| [docs/UBUNTU_INSTALL.md](docs/UBUNTU_INSTALL.md) | راهنمای نصب Ubuntu 24.04 |
-| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | راهنمای استفاده (فارسی) |
-| [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md) | راهنمای مدیر (فارسی) |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | معماری |
-| [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) | طرح دیتابیس |
-| [docs/COMMAND_CATALOG.md](docs/COMMAND_CATALOG.md) | کاتالوگ ۳۵۹ دستور (۴۱ SAFE / ۳۰۳ GATED / ۱۵ EXCLUDED) |
-| [docs/TEST_REPORT.md](docs/TEST_REPORT.md) | گزارش تست‌ها |
-| [docs/SECURITY.md](docs/SECURITY.md) | امنیت |
-| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | عیب‌یابی |
-| [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) | گزارش فنی نهایی |
-
----
-
-## 🧪 تست‌ها
+## تست توسعه
 
 ```bash
-.venv/bin/python -m pytest tests/ -q
+pytest -q
 ```
 
-**وضعیت فعلی: ۵۴ تست موک‌شده، همه سبز.** هیچ‌کدام تست واقعیِ تلگرام نیستند.
+تست‌های repository آفلاین و mocked هستند؛ سبز بودن آن‌ها به معنی موفقیت تست زنده Telegram نیست. نتیجه زنده فقط با `AuditRun/AuditProbe` و snapshot واقعی ثبت می‌شود.
 
-برای ارزیابی کامل هر تغییر: `pytest tests/ -q` پیش از پوش رفتن.
+## ساختار مهم
 
----
-
-## ⬆️ پوش به گیت‌هاب
-
-این پروژه روی شاخه `arena/c524b6f8-bybittest` قرار دارد:
-
-```bash
-git push origin arena/c524b6f8-bybittest
+```text
+app/audit/service.py       موتور اسکن کانال و مشاهدهٔ پروب‌ها
+app/mtproto/client.py      اتصال و Session رمز‌شده حساب
+app/analyzer/extraction.py استخراج دقیق پیام/منو/رسانه/reaction
+app/archive/response.py    آرشیو snapshotها
+app/bot/main.py            Bot API مدیریتی
+app/exports/exporter.py    خروجی جامع
 ```
 
-**یادداشت:** پوش فقط به شاخهٔ عملیاتی انجام می‌شود؛ `main` را دست‌نخورده نگه دارید.
+کد قدیمی `app/selfbot/` تنها برای سازگاری تاریخی و کاتالوگ قبلی باقی مانده و توسط `python -m app.cli run` اجرا نمی‌شود. مسیر عملیاتی پروژه `app/audit/` است.
+
+جزئیات مرحله‌به‌مرحله: [docs/LIVE_AUDIT_GUIDE.md](docs/LIVE_AUDIT_GUIDE.md)
