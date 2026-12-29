@@ -97,7 +97,7 @@ async def cmd_randnum(ctx: CommandContext, args: str) -> str:
     if hi - lo > 10_000_000:
         return "⚠️ محدوده خیلی بزرگ است (حداکثر ۱۰ میلیون)."
     n = random.randint(lo, hi)
-    return f"🎯 عدد تصادفی شما {n} است." if ctx.fa else f"🎯 Your random number is {n}."
+    return f"🎯 عدد رندوم شما {n} هست." if ctx.fa else f"🎯 Your random number is {n}."
 
 
 def _time_text(ctx: CommandContext, dt: datetime, fmt_24: bool = True) -> str:
@@ -264,7 +264,7 @@ async def cmd_newtitle(ctx: CommandContext, args: str) -> str:
         await client(UpdateProfileRequest(about=text))
     except Exception as e:
         return f"⚠️ خطا در تنظیم عنوان: {e}"
-    return "✅ عنوان تنظیم شد."
+    return f"✅ عنوان جدید: {text}" if ctx.fa else f"✅ Title: {text}"
 
 
 
@@ -388,8 +388,8 @@ SAFE_COMMANDS: list[Command] = [
          "نمایش فهرست کامل دستورات", verified=True),
     _cmd("id", "id", "ID", "شناسه", "Info", SAFE, cmd_id,
          "نمایش شناسه کاربر", verified=True),
-    _cmd("randnum", "RANDNUM<min>-<max>", "Random number", "عدد تصادفی", "Info", SAFE, cmd_randnum,
-         "عدد تصادفی در بازه مورد نظر", verified=True, takes_args=True, triggers=["randnum"]),
+    _cmd("randnum", "RANDNUM<min>-<max>", "Random number", "عدد رندوم", "Info", SAFE, cmd_randnum,
+         "عدد رندوم در بازه مورد نظر (مثلاً RANDNUM100-200)", verified=True, takes_args=True, triggers=["randnum"]),
     _cmd("getjoins", "getjoins", "Get joins", "عضویت ها", "Info", SAFE, cmd_getjoins,
          "آخرین عضویت‌های شناسایی‌شده پس از شروع سرویس",
          verified=True, notes="تاریخچهٔ قدیمی دردسترس نیست؛ فقط رویدادهای پس از شروع"),

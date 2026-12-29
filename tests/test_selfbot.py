@@ -107,7 +107,7 @@ def test_randnum_handler():
     ctx = CommandContext(fa=True)
     from app.selfbot.commands import cmd_randnum
     out = asyncio.run(cmd_randnum(ctx, "100-200"))
-    assert "عدد تصادفی" in out or "🎯" in out
+    assert "عدد رندوم" in out or "🎯" in out
 
 
 def test_randnum_handler_bad_args():
@@ -290,7 +290,7 @@ def test_runner_dispatch_safe_without_client():
 
     r = SelfbotRunner(group="", fa=True)
     out = asyncio.run(r.execute("RANDNUM100-200"))
-    assert "عدد تصادفی" in out
+    assert "عدد رندوم" in out
     out2 = asyncio.run(r.execute("convertdate 1401/9/11"))
     assert "۲۰۲۲" in out2
 

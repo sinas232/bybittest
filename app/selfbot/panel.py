@@ -64,7 +64,7 @@ def _help_pages_fa() -> list[str]:
         "• <code>ENDAY</code>/<code>FADAY</code> — 📅 روز\n"
         "• <code>set 24h</code> — 🔄 قالب ۲۴/۱۲ ساعته\n\n"
         "━━ <b>بخش سوم · اطلاعات</b> ━━\n"
-        "• <code>RANDNUM&lt;min&gt;-&lt;max&gt;</code> — 🎲 عدد تصادفی\n"
+        "• <code>RANDNUM&lt;min&gt;-&lt;max&gt;</code> — 🎲 عدد رندوم\n"
         "• <code>getjoins</code> — 👥 آخرین عضویت‌ها\n"
         "• <code>getlefts</code> — 👋 آخرین خروج‌ها\n"
         "• <code>convertdate &lt;تاریخ&gt;</code> — 📅 تبدیل تاریخ جلالی هجری\n"
