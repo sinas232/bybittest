@@ -1,6 +1,7 @@
 # 🔍 مهندسی معکوس AroxSelf — پانل خود‌کار در گروه مجاز
 
-> این سند، `aro x self` (کانال `@AroxSelf`) را از مستندات عمومی کانال (پست‌ها 616–623 و 681–698) بازطراحی می‌کند.
+> این سند، `aro x self` (کانال `@AroxSelf`) را از مستندات عمومی کانال بازطراحی می‌کند.
+> پوشش فعلی: **پست ۶۳** تا آخرین پست (بلوک دسامبر ۲۰۱۸ + بلوک‌های ۲۰۲۳) — با استفاده مستقیم از کانال و ترجمه متن‌ها به زبان فارسی.
 > **هیچ دستور پیش از این روی حساب زنده اجرا نشده است** — همهٔ دستورات مستند شده (`DOCUMENTED`) و هرگز اجرا واقعی نشده‌اند.
 > این پروژه یک **سرویس کاربردی** است: رباتی که روی تأیید حساب خودم (نه Bot Token) اجرا می‌شود و فقط در گروه مجاز (گروه مجازی الذي يمتلك الأدمن = همین حساب) پاسخ می‌دهد.
 
@@ -239,10 +240,10 @@ Telethon مستنداً دکمه‌های inline را برای حساب‌های
 
 | طبقه | تعداد |
 |---|---|
-| ✅ SAFE (خودکار) | 23 |
-| 🛡 GATED (تأیید دستی) | 56 (از این تعداد، 8 دستور پیاده‌سازی واقعی دارند: newtitle/clean_profile/wsay/lockgroup/unlockgroup/leave/setusername/status off) |
-| ⛔ EXCLUDED (حذف‌شده) | 12 |
-| **جمع** | **91** |
+| ✅ SAFE (خودکار) | 27 (ping/panel/help/id/randnum/getjoins/getlefts/time-series/set 24h/convertdate/MyProfile/calc/mychats/age/sinfo/typing/untyping) |
+| 🛡 GATED (تأیید دستی) | 257 (از این تعداد، ۱۲ دستور پیاده‌سازی واقعی دارند: newtitle/clean_profile/wsay/lockgroup/unlockgroup/leave/setusername/status_off/unmuteall/repin/delmychat/cleanbots) |
+| ⛔ EXCLUDED (حذف‌شده) | 15 |
+| **جمع** | **299** |
 
 ### دستورات واقعی AroxSelf اضافه‌شده (اسمتادیق‌ها دیگر در خروج)
 

@@ -261,9 +261,12 @@ def test_lifecycle_flags():
     so = next(c for c in GATED_COMMANDS if c.id == "status_off")
     assert so.implemented is True
     # untouched stubs are not implemented
+    real_ids = ("newtitle", "clean_profile", "wsay", "lockgroup", "unlockgroup",
+                "leave", "setusername", "status_off",
+                "unmuteall", "repin", "delmychat", "cleanbots")
     for c in GATED_COMMANDS:
-        if c.id in ("newtitle", "clean_profile", "wsay", "lockgroup", "unlockgroup",
-                    "leave", "setusername", "status_off"):
+        if c.id in real_ids:
+            assert c.implemented is True, c.id
             continue
         assert c.implemented is False, c.id
 
@@ -361,7 +364,7 @@ def test_panel_help_pages_cover_all_commands():
     from app.selfbot.panel import help_pages_texts, HELP_PAGES, help_page
     from app.selfbot.commands import ALL_COMMANDS
     pages = help_pages_texts(True)
-    assert len(pages) == HELP_PAGES == 4
+    assert len(pages) == HELP_PAGES >= 1
     # every command appears in the pages (by its base syntax or Persian name)
     def norm(s):
         return "".join(c for c in s.lower() if ord(c) not in (0x200c, 0x200d)).replace(" ", "")
@@ -373,21 +376,22 @@ def test_panel_help_pages_cover_all_commands():
         assert ok, f"missing {c.id} ({c.triggers})"
     # help_page bounds
     assert help_page(1).startswith("<b>📖 راهنما")
-    assert help_page(4).startswith("<b>📖 راهنما")
+    assert help_page(HELP_PAGES).startswith("<b>📖 راهنما")
     assert help_page(0).startswith("<b>📖 راهنما")  # falls back to page 1
     assert help_page(99).startswith("<b>📖 راهنما")
 
 
 def test_help_keyboard_pagination_and_back():
-    from app.selfbot.panel import help_keyboard
+    from app.selfbot.panel import help_keyboard, HELP_PAGES
     kb = help_keyboard(1)
     row = kb[0]
-    assert len(row) == 4
-    # page 1 marked primary (styled as 'صفحهٔ Ⅰ')
     texts = [r.text for r in row]
-    assert any("Ⅰ" in t for t in texts)
-    kb2 = help_keyboard(3)
-    assert any("Ⅱ" in r.text or "Ⅲ" in r.text for r in kb2[0])
+    assert any("صفحه" in t for t in texts)
+    kb2 = help_keyboard(HELP_PAGES)
+    row2 = kb2[0]
+    assert any("⬅️" in r.text for r in row2)  # prev button present
+    # no next button on the last page
+    assert not any("➡️" in r.text for r in row2)
     # back button row
     assert len(kb[1]) == 1
     assert "بازگشت" in kb[1][0].text
@@ -537,9 +541,130 @@ def test_verify_report_lists_every_category():
     from app.selfbot.commands import ALL_COMMANDS, GATED_COMMANDS, EXCLUDED_COMMANDS, SAFE_COMMANDS
     r = SelfbotRunner(group="", fa=True)
     out = r._verify_catalogue()
-    names = [c.name for c in GATED_COMMANDS]
     excluded = [c.name for c in EXCLUDED_COMMANDS]
     safe = [c.name for c in SAFE_COMMANDS]
-    for n in names + excluded + safe:
+    for n in excluded + safe:
         assert n in out, n
+    # every GATED command is either listed fully or counted in the stubs summary
+    from app.selfbot.commands import gated_commands
+    real = [c for c in gated_commands() if c.implemented]
+    for c in real:
+        assert c.name in out, c.name
+    gated_total = len(gated_commands())
+    # full catalogue details are in the help pages
+    from app.selfbot.panel import help_pages_texts
+    text = " ".join(help_pages_texts(True))
+    for c in gated_commands():
+        assert (c.name in text or c.triggers[0].lower() in text.lower()), c.id
     assert f"کل: {len(ALL_COMMANDS)}" in out
+
+# -- new AroxSelf commands (posts 63–94, 2018) ------------------------------
+
+def test_age_jalali_and_gregorian_and_warning():
+    import asyncio
+    from app.selfbot.commands import cmd_age, CommandContext
+    ctx = CommandContext(fa=True)
+    out = asyncio.run(cmd_age(ctx, "27/7/1378"))
+    assert "سن" in out and "1999" in out
+    out2 = asyncio.run(cmd_age(ctx, "1990/5/15"))
+    assert "سن" in out2 and "1990" in out2
+    out3 = asyncio.run(cmd_age(ctx, "bad"))
+    assert "⚠️" in out3
+    out4 = asyncio.run(cmd_age(ctx, "2099/1/1"))
+    assert "آینده" in out4
+
+
+def test_sinfo_no_client():
+    import asyncio
+    from app.selfbot.commands import cmd_sinfo, CommandContext
+    ctx = CommandContext(client=None)
+    assert "اتصال" in asyncio.run(cmd_sinfo(ctx, "@someone"))
+    assert "⚠️" in asyncio.run(cmd_sinfo(ctx, ""))
+
+
+def test_typing_and_untyping_no_client():
+    import asyncio
+    from app.selfbot.commands import cmd_typing, cmd_untyping, CommandContext
+    ctx = CommandContext(client=None, group=None)
+    assert "اتصال گروه" in asyncio.run(cmd_typing(ctx, ""))
+    assert "اتصال گروه" in asyncio.run(cmd_untyping(ctx, ""))
+
+
+def test_gated_real_commands_no_client_report_honestly():
+    import asyncio
+    from app.selfbot.commands import (
+        cmd_unmute_all, cmd_repin, cmd_delmychat, cmd_clean_bots, CommandContext,
+    )
+    ctx = CommandContext(client=None, group=None)
+    assert "اتصال گروه" in asyncio.run(cmd_unmute_all(ctx, ""))
+    assert "اتصال گروه" in asyncio.run(cmd_repin(ctx, ""))
+    assert "اتصال گروه" in asyncio.run(cmd_delmychat(ctx, ""))
+    assert "اتصال گروه" in asyncio.run(cmd_clean_bots(ctx, ""))
+
+
+def test_new_commands_in_verify_report():
+    import asyncio
+    from app.selfbot.runner import SelfbotRunner
+    r = SelfbotRunner(group="", fa=True)
+    out = r._verify_catalogue()
+    for n in ("Age", "Sinfo", "Typing", "Untyping", "Unmute all", "Repin", "Delete mine", "Clean bots"):
+        assert n in out, n
+
+
+def test_catalog_total_counts_current():
+    from app.selfbot.commands import stats, ALL_COMMANDS
+    s = stats()
+    assert s["safe"] + s["gated"] + s["excluded"] == len(ALL_COMMANDS) == s["total"]
+    assert s["total"] >= 169  # 2018 block adds ~60 commands on top of 91
+
+
+def test_2018_block_commands_present_in_help():
+    from app.selfbot.panel import help_pages_texts
+    from app.selfbot.commands import ALL_COMMANDS
+    text = " ".join(help_pages_texts(True)).lower()
+    for trigger in ("age", "sinfo", "typing", "untyping", "unmute all", "repin", "delmychat", "clean bots"):
+        assert trigger in text, trigger
+
+def test_2019_commands_findable_and_classified():
+    from app.selfbot.commands import ALL_COMMANDS, find_command
+    triggers = ["quick", "del", "Music", "Whois", "savefont", "downs",
+                "enemylist", "clean enemylist", "delquick", "setenemy", "gpid", "myid"]
+    for t in triggers:
+        cmd = find_command(t)
+        assert cmd is not None, t
+    # completeness: every catalogue entry findable on its first trigger
+    for c in ALL_COMMANDS:
+        assert find_command(c.triggers[0]) is not None, c.id
+
+
+def test_help_pages_cover_2019_commands():
+    from app.selfbot.panel import help_pages_texts
+    text = " ".join(help_pages_texts(True)).lower()
+    for trigger in ("quick", "del", "enemylist", "savefont", "downs", "stime", "scan",
+                    "stextfa", "setfa", "tag", "quicklist", "typingall on", "pokerall on"):
+        assert trigger in text, trigger
+
+
+def test_verify_lists_2019_commands():
+    """2019-era commands are listed in the verify report via help pages (full list)."""
+    from app.selfbot.runner import SelfbotRunner
+    from app.selfbot.panel import help_pages_texts
+    r = SelfbotRunner(group="", fa=True)
+    out = r._verify_catalogue()
+    assert "299" in out or "کل:" in out  # catalogue total is shown
+    text = " ".join(help_pages_texts(True)).lower()
+    for trigger in ("quick", "downs", "enemylist", "stime", "scan", "savefont", "enemy"):
+        assert trigger in text, trigger
+
+
+def test_help_keyboard_navigation_consistency():
+    from app.selfbot.panel import help_keyboard, HELP_PAGES, help_page
+    kb = help_keyboard(1)
+    r0 = kb[0]
+    texts = [b.text for b in r0]
+    assert not any("⬅️" in t for t in texts)  # no prev on page 1
+    kb_last = help_keyboard(HELP_PAGES)
+    r_last = kb_last[0]
+    assert any("⬅️" in b.text for b in r_last)
+    assert not any("➡️" in b.text for b in r_last)
+

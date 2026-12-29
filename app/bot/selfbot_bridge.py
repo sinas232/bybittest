@@ -32,7 +32,7 @@ def catalogue_snapshot() -> str:
     s = stats()
     return (f"📊 کاتالوگ: {s['total']} دستور\n"
             f"✅ ایمن: {s['safe']} | 🛡 پوینده: {s['gated']} | ⛔ حذف‌شده: {s['excluded']}\n"
-            "تمام دستورات: مستند عمومی AroxSelf (پست‌های 616–698)")
+            "تمام دستورات: مستند عمومی AroxSelf — پست ۶۳ تا آخرین پست")
 
 
 async def start_selfbot() -> bool:

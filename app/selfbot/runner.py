@@ -2,7 +2,7 @@
 
 Architecture (modeled on https://github.com/MhdiTaheri/TelegramSelf):
   * Linear  = NewMessage command handlers (commands typed in the authorized group).
-  * Inline  = interactive inline-keyboard glass menus — hub / help (4 pages) /
+  * Inline  = interactive inline-keyboard glass menus — hub / help /
              approval — that the SAME account sends or edits.
 
 Safety contract:
@@ -265,8 +265,13 @@ class SelfbotRunner:
             return
 
         # help pagination
-        if data == "help" or data.startswith("help_"):
-            page = int(data.replace("help", "")) if data != "help" else 1
+        if data == "help" or data.startswith("help:"):
+            page = 1
+            if data.startswith("help:page:"):
+                try:
+                    page = int(data.split(":")[-1])
+                except ValueError:
+                    page = 1
             page = max(1, min(HELP_PAGES, page))
             await self._answer(event)
             await self._reply(event, help_page(page, fa=self.fa), help_keyboard(page, fa=self.fa))
@@ -411,31 +416,34 @@ class SelfbotRunner:
 
     def _verify_catalogue(self) -> str:
         """Full per-command readiness report — SAFE/GATED/EXCLUDED counts +
-        which commands are real vs documented-only vs excluded."""
-        from app.selfbot.commands import stats, SAFE_COMMANDS, GATED_COMMANDS, EXCLUDED_COMMANDS
+        which commands are real vs documented-only vs excluded.
+        The full per-command list lives in the help pages (help/راهنما)."""
+        from app.selfbot.commands import stats, safe_commands, gated_commands, excluded_commands
         s = stats()
-        real = [c for c in GATED_COMMANDS if c.implemented]
-        stubs = [c for c in GATED_COMMANDS if not c.implemented]
+        real = [c for c in gated_commands() if c.implemented]
+        stubs = [c for c in gated_commands() if not c.implemented]
+        safe = safe_commands()
+        excl = excluded_commands()
+        stub_names = [c.name for c in stubs]
         lines = [
             "✅ <b>بررسی کاتالوگ کامل</b>",
             "",
-            f"📊 <b>کل: {s['total']} دستور</b> — ✅ SAFE: {s['safe']} | 🛡 GATED: {s['gated']} | ⛔ حذف‌شده: {s['excluded']}",
+            f"📊 <b>کل: {s['total']} دستور</b> — ✅ SAFE: {s['safe']} · 🛡 GATED: {s['gated']} · ⛔ حذف‌شده: {s['excluded']}",
             "",
-            "🛡 GATED — واقعی با الگوریتم (با تأیید دکمه اجرا می‌شوند):",
+            f"🛡 <b>GATED واقعی با تأیید دستی ({len(real)})</b>",
+            "  " + "، ".join(c.name for c in real),
+            "",
+            f"🛡 <b>GATED مستند فقط ({len(stubs)})</b> — بدون عمل روی حساب/گروه",
         ]
-        for c in real:
-            lines.append(f"  • {c.name} ({c.syntax})")
+        lines.append("  " + "، ".join(stub_names[:30]) + ("…" if len(stub_names) > 30 else ""))
+        lines.append(f"  (+ {len(stub_names) - 30} دستور مستند فقط دیگر — فهرست کامل در راهنما)" if len(stub_names) > 30 else "")
         lines.append("")
-        lines.append("🛡 GATED — مستند فقط (با تأیید پاسخ «در این نسخه پیاده‌سازی نشده» و بدون عمل):")
-        names = [c.name for c in stubs]
-        lines.append("  " + ", ".join(names))
+        lines.append(f"⛔ <b>EXCLUDED ({len(excl)})</b>")
+        lines.append("  " + "، ".join(c.name for c in excl))
         lines.append("")
-        lines.append("⛔ EXCLUDED — هرگز اجرا نمی‌شوند:")
-        lines.append("  " + ", ".join(c.name for c in EXCLUDED_COMMANDS))
-        lines.append("")
-        lines.append("✅ SAFE (همهٔ دستورات خودکار):")
-        lines.append("  " + ", ".join(c.name for c in SAFE_COMMANDS))
-        return "\n".join(lines)
+        lines.append(f"✅ <b>SAFE — خودکار ({len(safe)})</b>")
+        lines.append("  " + "، ".join(c.name for c in safe))
+        return "\n".join(l for l in lines if l is not None)
 
     async def _test_all_safe(self) -> str:
         """Run every SAFE command and report per-command results.
@@ -454,6 +462,10 @@ class SelfbotRunner:
                 args = "1401/9/11"
             elif c.id == "calc":
                 args = "2+2*3"
+            elif c.id == "age":
+                args = "27/7/1378"
+            elif c.id == "sinfo":
+                args = "@self"
             try:
                 result = await self._dispatch_safe(c, args)
                 # a warning (⚠️) means the command could not complete honestly;
