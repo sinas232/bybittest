@@ -346,6 +346,120 @@ async def cmd_getlefts(ctx: CommandContext, args: str) -> str:
     return ("👋 آخرین خروج‌ها:\n" + rows) if ctx.fa else ("👋 Recent leaves:\n" + rows)
 
 
+
+
+import ast as _ast
+
+
+def _calc_expr(expr: str):
+    """Safe arithmetic evaluation — numbers, operators, parentheses only."""
+    expr = expr.strip().replace(",", "").replace(" ", "")
+    if not expr:
+        return None
+    try:
+        tree = _ast.parse(expr, mode="eval")
+    except Exception:
+        return None
+
+    def check(node):
+        if isinstance(node, _ast.Expression):
+            return check(node.body)
+        if isinstance(node, _ast.BinOp) and isinstance(
+            node.op, (_ast.Add, _ast.Sub, _ast.Mult, _ast.Div, _ast.Pow, _ast.Mod)
+        ):
+            return check(node.left) and check(node.right)
+        if isinstance(node, _ast.UnaryOp) and isinstance(node.op, (_ast.UAdd, _ast.USub)):
+            return check(node.operand)
+        if isinstance(node, _ast.Constant) and isinstance(node.value, (int, float)):
+            return True
+        return False
+
+    if not check(tree):
+        return None
+    try:
+        return eval(compile(tree, "<calc>", "eval"), {"__builtins__": {}}, {})
+    except Exception:
+        return None
+
+
+async def cmd_calc(ctx: CommandContext, args: str) -> str:
+    expr = (args or "").strip()
+    if not expr:
+        return "⚠️ مثال: calc 100/4*25 — عبارت ریاضی را وارد کنید."
+    try:
+        value = _calc_expr(expr)
+    except Exception:
+        return "⚠️ خطا در محاسبه."
+    if value is None:
+        return "⚠️ عبارت ریاضی نامعتبر است. (فقط اعداد و عملیات + - * / ** %)"
+    if isinstance(value, float) and value == int(value):
+        value = int(value)
+    return f"🧮 {expr} = {value}"
+
+
+async def cmd_mychats(ctx: CommandContext, args: str) -> str:
+    client = getattr(ctx, "client", None)
+    if client is None:
+        return "⚠️ اتصال ثبت نشده است."
+    try:
+        dialogs = await client.get_dialogs(limit=20)
+    except Exception as e:
+        return f"⚠️ خطا در دریافت چت‌ها: {e}"
+    if not dialogs:
+        return "💬 هیچ چتی یافت نشد."
+    lines = []
+    for d in dialogs:
+        name = getattr(d, "name", None) or getattr(d, "title", None) or "—"
+        uname = getattr(d, "username", None)
+        ident = f"@{uname}" if uname else (str(getattr(d, "id", "—")))
+        lines.append(f"  • {name} ({ident})")
+    suffix = "\n…همهٔ چت‌ها نمایش داده نشدند" if len(dialogs) >= 20 else ""
+    return ("💬 <b>چت‌های حساب</b> (" + str(len(dialogs)) + " مورد):\n" + "\n".join(lines) + suffix)
+
+
+async def cmd_leave(ctx: CommandContext, args: str) -> str:
+    client = getattr(ctx, "client", None)
+    group = getattr(ctx, "group", None)
+    if client is None or group is None:
+        return "⚠️ اتصال گروه ثبت نشده است."
+    try:
+        from telethon.tl.functions.channels import LeaveChannelRequest
+        from telethon.tl import types
+        input_channel = await client.get_input_entity(group)
+        await client(LeaveChannelRequest(input_channel))
+    except Exception as e:
+        return f"⚠️ خطا در خروج از گروه: {e}"
+    return "🚪 حساب از گروه خارج شد."
+
+
+async def cmd_setusername(ctx: CommandContext, args: str) -> str:
+    client = getattr(ctx, "client", None)
+    if client is None:
+        return "⚠️ اتصال ثبت نشده است."
+    name = (args or "").strip()
+    if not name:
+        return "⚠️ مثال: setusername myname — نام کاربری را وارد کنید."
+    try:
+        from telethon.tl.functions.account import UpdateUsernameRequest
+        await client(UpdateUsernameRequest(name))
+    except Exception as e:
+        return f"⚠️ خطا در تنظیم نام کاربری: {e}"
+    return f"✅ نام کاربری تنظیم شد: @{name}"
+
+
+async def cmd_status_off(ctx: CommandContext, args: str) -> str:
+    client = getattr(ctx, "client", None)
+    if client is None:
+        return "⚠️ اتصال ثبت نشده است."
+    try:
+        from telethon.tl.functions.account import ClearRecentEmojiStatusesRequest
+        await client(ClearRecentEmojiStatusesRequest())
+    except Exception as e:
+        return f"⚠️ خطا در خاموش/حذف وضعیت: {e}"
+    return "✅ وضعیت (Emoji Statuses) پاکسازی شد — status off."
+
+
+
 # ---------------------------------------------------------------------------
 # Gated handlers — stub (approval required; not auto-run)
 # ---------------------------------------------------------------------------
@@ -425,6 +539,10 @@ SAFE_COMMANDS: list[Command] = [
          "تبدیل تاریخ جلالی به میلادی (مثال: convertdate 1401/9/11)", verified=True, takes_args=True),
     _cmd("myprofile", "MyProfile", "My profile", "پروفایل من", "Info", SAFE, cmd_myprofile,
          "نمایش پروفایل حساب مجاز", verified=True),
+    _cmd("calc", "calc", "Calculator", "حساب", "Info", SAFE, cmd_calc,
+         "محاسبهٔ عبارت ریاضی — فقط اعداد و عملیات SAFE", verified=False, takes_args=True, triggers=["calc"]),
+    _cmd("mychats", "mychats", "My chats", "چت های من", "Info", SAFE, cmd_mychats,
+         "لیست چت‌های حساب — SAFE (خواندن دادهٔ خود حساب)", verified=False),
 ]
 
 
@@ -444,6 +562,38 @@ GATED_COMMANDS: list[Command] = [
     _cmd("unlockgroup", "unlockgroup", "Unlock group", "بازگشایی گروه", "Group", GATED, cmd_unlock_group,
          "بازگشایی گروه (فقط ادمین) — نیاز به تأیید دستی", verified=False,
          notes="بازگشایی گروه: همه می‌توانند پیام بفرستند"),
+    _cmd("leave", "leave", "Leave", "خروج", "Group", GATED, cmd_leave,
+         "خروج از گروه مجاز — نیاز به تأیید دستی", verified=False,
+         notes="خروج از گروه مجاز — فقط بعد از تأیید"),
+    _cmd("setusername", "setusername", "Set username", "تنظیم نام کاربری", "Account", GATED, cmd_setusername,
+         "تنظیم نام کاربری حساب — نیاز به تأیید دستی", verified=False,
+         notes="تغییر نام کاربری — نیاز به تأیید", takes_args=True),
+    _cmd("status_off", "status off", "Status off", "وضعیت خاموش", "Account", GATED, cmd_status_off,
+         "پاکسازی وضعیت ایموجی — نیاز به تأیید دستی", verified=False,
+         notes="پاکسازی emoji statuses"),
+    _cmd("status_on", "status on", "Status on", "وضعیت روشن", "Account", GATED, _gated,
+         "تنظیم وضعیت ایموجی — فقط مستند", verified=False, implemented=False,
+         notes="تنظیم وضعیت ایموجی پدیده پرمیوم — نیاز به تأیید"),
+    _cmd("newstatus", "newstatus", "New status", "وضعیت جدید", "Account", GATED, _gated,
+         "وضعیت جدید (اموجی رندوم) — فقط مستند", verified=False, implemented=False),
+    _cmd("delstatus", "delstatus", "Delete status", "حذف وضعیت", "Account", GATED, _gated,
+         "حذف وضعیت — فقط مستند", verified=False, implemented=False),
+    _cmd("statuses", "statuses", "Statuses", "وضعیت ها", "Account", GATED, _gated,
+         "لیست وضعیت‌ها — فقط مستند", verified=False, implemented=False),
+    _cmd("clean_statuses", "clean statuses", "Clean statuses", "پاکسازی وضعیت ها", "Account", GATED, _gated,
+         "پاکسازی وضعیت‌ها — فقط مستند", verified=False, implemented=False),
+    _cmd("setstatus", "setstatus", "Set status", "تنظیم وضعیت", "Account", GATED, _gated,
+         "تنظیم وضعیت پرمیوم — فقط مستند", verified=False, implemented=False),
+    _cmd("sfootball", "sfootball", "Football", "فوتبال", "Info", GATED, _gated,
+         "وضعیت لیگ فوتبال — فقط مستند (سرویس خارجی)", verified=False, implemented=False),
+    _cmd("OcrFa", "OcrFa", "Persian OCR", "خواندن متن فارسی", "Info", GATED, _gated,
+         "خواندن متن فارسی از تصویر — فقط مستند (OCR)", verified=False, implemented=False),
+    _cmd("buser", "buser", "Backup user", "بکاپ کاربر", "Info", GATED, _gated,
+         "بکاپ پروفایل کاربر — فقط مستند", verified=False, implemented=False),
+    _cmd("sgif", "sgif", "To GIF", "به گیف", "Media", GATED, _gated,
+         "تبدیل به گیف — فقط مستند", verified=False, implemented=False),
+    _cmd("stats_line", "امار", "Stats", "امار", "Info", GATED, _gated,
+         "امار — فقط مستند (feature updated in 12.7.5)", verified=False, implemented=False),
     _cmd("deltitle", "Deltitle", "Delete title", "حذف عنوان", "Profile", GATED, _gated,
          "حذف عنوان پروفایل", verified=False, notes="حذف داده پروفایل — نیاز به تأیید دستی", implemented=False),
     _cmd("titles", "Titles", "List titles", "عناوین", "Profile", GATED, _gated,
@@ -524,6 +674,9 @@ GATED_COMMANDS: list[Command] = [
 
 
 EXCLUDED_COMMANDS: list[Command] = [
+    _cmd("copycontent", "copycontent", "Copy content", "کپی محتوا", "Excluded", EXCLUDED, None,
+         "کپی مکررات از کانال‌های بسته — حذف‌شده؛ نقض حق نشر/حریم محتوای دیگران", verified=False,
+         notes="کپی محتوای کانال‌های که کپی را بسته — حریم محتوای دیگران — حذف شده"),
     _cmd("attack", "attack", "Attack", "حمله", "Excluded", EXCLUDED, None,
          "دستور شمارش/حمله — حذف‌شده؛ برای مصونیت لیست شد", verified=False,
          notes="دستور حمله/شمارش غیرمجاز و غیرقابل تأیید؛ حذف شده"),

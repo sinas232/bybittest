@@ -253,9 +253,17 @@ def test_lifecycle_flags():
     assert lock.implemented is True
     unlock = next(c for c in GATED_COMMANDS if c.id == "unlockgroup")
     assert unlock.implemented is True
+    leave = next(c for c in GATED_COMMANDS if c.id == "leave")
+    assert leave.implemented is True
+    su = next(c for c in GATED_COMMANDS if c.id == "setusername")
+    assert su.implemented is True
+    assert su.takes_args is True
+    so = next(c for c in GATED_COMMANDS if c.id == "status_off")
+    assert so.implemented is True
     # untouched stubs are not implemented
     for c in GATED_COMMANDS:
-        if c.id in ("newtitle", "clean_profile", "wsay", "lockgroup", "unlockgroup"):
+        if c.id in ("newtitle", "clean_profile", "wsay", "lockgroup", "unlockgroup",
+                    "leave", "setusername", "status_off"):
             continue
         assert c.implemented is False, c.id
 
@@ -402,6 +410,52 @@ def test_excluded_commands_always_refused_with_reason():
     from app.selfbot.runner import SelfbotRunner
     r = SelfbotRunner(group="", fa=True)
     for cid in ("attack", "autoaccept", "getreport", "getjoinrequests", "pmeme",
-                "sedit", "sreplace", "delprofile", "gtweet", "gmusic", "searchmusic"):
+                "sedit", "sreplace", "delprofile", "gtweet", "gmusic", "searchmusic", "copycontent"):
         out = asyncio.run(r.execute(cid))
         assert "حذف شده" in out or "حذف" in out, (cid, out)
+
+
+# -- new AroxSelf commands (2023 additions) -----------------------------------
+
+def test_calc_safe_arithmetic():
+    import asyncio
+    from app.selfbot.commands import cmd_calc, CommandContext
+    ctx = CommandContext(fa=True)
+    out = asyncio.run(cmd_calc(ctx, "100/4*25"))
+    assert "625" in out
+    out2 = asyncio.run(cmd_calc(ctx, "2+2*3"))
+    assert "8" in out2
+    out3 = asyncio.run(cmd_calc(ctx, "bad"))
+    assert "⚠️" in out3
+    # no eval of functions / attributes
+    out4 = asyncio.run(cmd_calc(ctx, "import('os').system('ls')"))
+    assert "⚠️" in out4 or "خطا" in out4
+
+
+def test_calc_no_client_safe():
+    """calc is pure — no client needed."""
+    import asyncio
+    from app.selfbot.runner import SelfbotRunner
+    r = SelfbotRunner(group="", fa=True)
+    out = asyncio.run(r.execute("calc 2**10"))
+    assert "1024" in out
+
+
+def test_mychats_and_leave_setusername_status_off_no_client():
+    import asyncio
+    from app.selfbot.commands import (
+        cmd_mychats, cmd_leave, cmd_setusername, cmd_status_off, CommandContext,
+    )
+    ctx = CommandContext(client=None, group=None)
+    assert "اتصال" in asyncio.run(cmd_mychats(ctx, ""))
+    assert "اتصال گروه" in asyncio.run(cmd_leave(ctx, ""))
+    assert "اتصال" in asyncio.run(cmd_setusername(ctx, "test"))
+    assert "اتصال" in asyncio.run(cmd_status_off(ctx, ""))
+
+
+def test_leave_groups_only():
+    from app.selfbot.commands import GATED_COMMANDS
+    leave = next(c for c in GATED_COMMANDS if c.id == "leave")
+    assert leave.safety == "GATED"
+    assert leave.implemented is True
+    assert leave.takes_args is False

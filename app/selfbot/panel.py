@@ -68,7 +68,9 @@ def _help_pages_fa() -> list[str]:
         "• <code>getjoins</code> — 👥 آخرین عضویت‌ها\n"
         "• <code>getlefts</code> — 👋 آخرین خروج‌ها\n"
         "• <code>convertdate &lt;تاریخ&gt;</code> — 📅 تبدیل تاریخ جلالی هجری\n"
-        "• <code>MyProfile</code> — 👤 نمایش پروفایل خود",
+        "• <code>MyProfile</code> — 👤 نمایش پروفایل خود\n"
+        "• <code>calc &lt;عبارت&gt;</code> — 🧮 محاسبهٔ عبارت ریاضی\n"
+        "• <code>mychats</code> — 💬 لیست چت‌های حساب",
         # page 2 — profile + group + messages
         "<b>📖 راهنما — صفحه ۲ از ۴</b>\n"
         "━━ <b>بخش چهارم · پروفایل</b> ━━\n"
@@ -104,7 +106,17 @@ def _help_pages_fa() -> list[str]:
         "• <code>wsay &lt;متن&gt;</code> — 🗣️ ارسال متن در گروه (تأیید دستی)\n"
         "• <code>setreaction</code> / <code>delreaction</code> — 👍 تنظیم/حذف واکنش (تأیید دستی)\n"
         "• <code>setreactionall</code> / <code>delreactionall</code> — 🤯 واکنش همگانی (تأیید دستی؛ بسیار خطرناک)\n"
-        "• <code>setremoji</code> — 😶 تنظیم ایموجی (تأیید دستی)",
+        "• <code>setremoji</code> — 😶 تنظیم ایموجی (تأیید دستی)\n\n"
+        "━━ <b>بخش هشتم · حساب و خروج (۱۴۰۲+)</b> ━━\n"
+        "• <code>leave</code> — 🚪 خروج از گروه (تأیید دستی)\n"
+        "• <code>setusername &lt;نام&gt;</code> — 🏷️ تنظیم نام کاربری (تأیید دستی)\n"
+        "• <code>status off</code> — 🔕 پاکسازی وضعیت ایموجی (تأیید دستی)\n"
+        "• <code>status on</code> / <code>newstatus</code> / <code>delstatus</code> / <code>statuses</code> / <code>clean statuses</code> / <code>setstatus</code> — 🟢 وضعیت‌های پرمیوم (تأیید دستی — فقط مستند)\n"
+        "• <code>sfootball</code> — ⚽ وضعیت لیگ فوتبال (تأیید دستی — فقط مستند؛ سرویس خارجی)\n"
+        "• <code>OcrFa</code> — 🔤 خواندن متن فارسی از تصویر (تأیید دستی — فقط مستند؛ OCR)\n"
+        "• <code>buser</code> — 👤 بکاپ پروفایل کاربر (تأیید دستی — فقط مستند)\n"
+        "• <code>sgif</code> — 🎬 تبدیل به گیف (تأیید دستی — فقط مستند)\n"
+        "• <code>امار</code> — 📊 امار (تأیید دستی — فقط مستند)",
         # page 3 — automation + account
         "<b>📖 راهنما — صفحه ۳ از ۴</b>\n"
         "━━ <b>بخش ششم · اتوماسیون</b> ━━\n"
@@ -133,7 +145,8 @@ def _help_pages_fa() -> list[str]:
         "• <code>delprofile</code> — 🗑️ حذف پروفایل (حذف‌شده)\n"
         "• <code>Gtweet</code> — 🐦 توییت (سرویس خارجی)\n"
         "• <code>Gmusic</code> — 🎵 اهنگ (سرویس خارجی)\n"
-        "• <code>searchmusic</code> — 🔎 جست‌و‌جو اهنگ (سرویس خارجی)\n\n"
+        "• <code>searchmusic</code> — 🔎 جست‌و‌جو اهنگ (سرویس خارجی)\n"
+        "• <code>copycontent</code> — 📋 کپی محتوای کانال بسته (حذف‌شده؛ نقض حریم محتوا)\n\n"
         "━━ <b>قوانین</b> ━━\n"
         "۱. دستور <b>آمن</b> خودکار اجرا می‌شود؛ <b>پوینده</b> فقط با تأیید صریح شما\n"
         "۲. همه پاسخ‌ها در <b>گروه مجاز</b> همان حساب ارسال می‌شوند\n"

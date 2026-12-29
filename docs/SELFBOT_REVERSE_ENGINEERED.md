@@ -228,7 +228,7 @@ Telethon مستنداً دکمه‌های inline را برای حساب‌های
   - `Newtitle <متن>` → تنظیم بیو (عنوان پروفایل خود) با `UpdateProfileRequest(about=<متن>)`
   - `Clean Profile` → پاکسازی بیو (`UpdateProfileRequest(about="")`)
   - `wsay <متن>` → ارسال متن در همین گروه (با تأیید دستی)
-- `lockgroup` / `unlockgroup` — **قفل و بازگشایی گروه**، الگوریتم واقعی:
+- `lockgroup` / `unlockgroup` / `leave` / `setusername` / `status off` — **الگوریتم واقعی**:
   - `lockgroup` → `client.edit_permissions(group, None, …)` با **همهٔ ارسال‌ها غیرفعال** (send_messages/media/stickers/gifs/games/inline/polls/invite/pin غیرفعال؛ view_messages فعال) — فقط ادمین‌ها می‌توانند در گروه ارسال کنند؛ سپس `get_permissions(group)` خوانده می‌شود تا وضعیت قفل گزارش شود.
   - `unlockgroup` → بازگرداندن همهٔ مجوزها به پیش‌فرض (`send_*` فعال).
 - `convertdate <تاریخ>` — تبدیل تاریخ جلالی به میلادی در-استریم (با jdatetime 6.1.1).
@@ -239,10 +239,24 @@ Telethon مستنداً دکمه‌های inline را برای حساب‌های
 
 | طبقه | تعداد |
 |---|---|
-| ✅ SAFE (خودکار) | 21 |
-| 🛡 GATED (تأیید دستی) | 42 (از این تعداد، 5 دستور پیاده‌سازی واقعی دارند: newtitle/clean_profile/wsay/lockgroup/unlockgroup) |
-| ⛔ EXCLUDED (حذف‌شده) | 11 |
-| **جمع** | **74** |
+| ✅ SAFE (خودکار) | 23 |
+| 🛡 GATED (تأیید دستی) | 56 (از این تعداد، 8 دستور پیاده‌سازی واقعی دارند: newtitle/clean_profile/wsay/lockgroup/unlockgroup/leave/setusername/status off) |
+| ⛔ EXCLUDED (حذف‌شده) | 12 |
+| **جمع** | **91** |
+
+### دستورات واقعی AroxSelf اضافه‌شده (اسمتادیق‌ها دیگر در خروج)
+
+- `calc <عبارت>` — 🧮 محاسبهٔ عبارت ریاضی (فقط اعداد و عملیات + - * / ** %) — SAFE
+- `mychats` — 💬 لیست چت‌های حساب (خواندن دادهٔ خود حساب مجاز) — SAFE
+- `leave` — 🚪 خروج از گروه مجاز — GATED واقعی
+- `setusername <نام>` — 🏷️ تنظیم نام کاربری حساب — GATED واقعی
+- `status off` — 🔕/🧱 پاکسازی emoji statuses — GATED واقعی
+
+### دستورات مستند فقط ۲۰۲۳ (فقط مستند — با تأیید «در این نسخه پیاده‌سازی نشده»)
+`status on` · `newstatus` · `delstatus` · `statuses` · `clean statuses` · `setstatus` · `sfootball` (سرویس خارجی) · `OcrFa` (OCR) · `buser` · `sgif` · `امار`
+
+### دستورات حذف‌شده (نهایی)
+- `copycontent` — 📋 کپی محتوای کانال بسته — حذف‌شده (نقض حریم محتوای دیگران)
 
 ### دستورات GATED که پیاده‌سازی نشده‌اند (صادقانه)
 
