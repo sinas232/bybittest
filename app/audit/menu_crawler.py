@@ -23,7 +23,7 @@ from app.database import crud
 from app.database.base import AuditRun, MenuCrawlEdge, MenuCrawlState
 from app.database.session import get_session
 from app.audit.feature_scenarios import FeatureScenario, plan_feature_scenario, visible_toggle_state
-from app.analyzer.intelligence import IntelligenceEngine
+from app.analyzer.intelligence import IntelligenceEngine, IntelligenceResult
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +34,15 @@ _BLOCKED_LABEL = re.compile(
 )
 _BACK_LABEL = re.compile(r"(^|\s)(بازگشت|برگشت|قبلی|back|return|previous)(\s|$)", re.I)
 _STATE_MARKERS = re.compile(r"[\s()（）\[\]]*(?:✔️|✅|✖️|❌|☑️|🔘|⚪|🟢|🔴|on|off)[\s()（）\[\]]*", re.I)
+_NON_FEATURE_CONTROL = re.compile(
+    r"^\s*(?:\d{2,4}[/.-]\d{1,2}[/.-]\d{1,2}|[\d.]+\s*روز|"
+    r"region\s*:.*|منطقه\s*:.*|صفحه\s*\d+|page\s*\d+)\s*$", re.I,
+)
+_SEMANTIC_FEATURE_HINT = re.compile(
+    r"(فعال|قابلیت|راهنما|پاسخ|تبدیل|خودکار|ماشین.?حساب|ترجمه|فونت|"
+    r"واکنش|هوا|قیمت|جستجو|enable|feature|auto|calculator|translate|"
+    r"reaction|weather|search|format)", re.I,
+)
 
 
 @dataclass(slots=True)
@@ -370,25 +379,46 @@ class MenuCrawler:
             corpus = "\n".join([
                 str(snapshot.get("text", "")), str(button.get("text", "")),
             ])
-            intelligence = await self.intelligence.analyze_feature(
-                corpus, button, {"phase": phase, "toggle_state": visible_toggle_state(
-                    snapshot, int(button.get("row", 0)), int(button.get("column", 0)),
-                )},
+            label = str(button.get("text", ""))
+            if _NON_FEATURE_CONTROL.search(label):
+                counters["feature_skipped"] += 1
+                return {
+                    "status": "NOT_A_FEATURE_CONTROL",
+                    "reason": "date/region/page/status selector has no behaviour scenario",
+                    "phase": phase,
+                }
+
+            # Fast deterministic rules cover known capabilities immediately.
+            # The CPU model is reserved for genuinely unknown feature/help
+            # pages instead of spending minutes analysing dates and selectors.
+            scenario, unavailable_reason = plan_feature_scenario(corpus)
+            intelligence = IntelligenceResult(
+                status="RULE_ENGINE_MATCH" if scenario else "NOT_REQUESTED",
+                feature_id=scenario.feature_id if scenario else "",
+                feature_name=scenario.feature_id if scenario else "",
+                purpose=scenario.description if scenario else "",
+                risk="safe" if scenario else "unknown",
+                confidence=1.0 if scenario else 0.0,
+                input_kind="text" if scenario else "none",
+                test_input=scenario.input_text if scenario else "",
+                expected_observation=scenario.expected if scenario else "",
             )
-            scenario = None
-            unavailable_reason = ""
-            # A grounded, high-confidence local model may cover a feature not
-            # present in the deterministic rules. Non-text contexts are fully
-            # documented but require a concrete media fixture path.
-            if intelligence.status == "ANALYZED" and intelligence.input_kind == "text" and intelligence.test_input:
-                scenario = FeatureScenario(
-                    intelligence.feature_id or "model_inferred_feature",
-                    intelligence.test_input,
-                    intelligence.expected_observation,
-                    intelligence.purpose or "local model generated safe behavioural test",
+            if scenario is None and _SEMANTIC_FEATURE_HINT.search(corpus):
+                intelligence = await self.intelligence.analyze_feature(
+                    corpus, button, {"phase": phase, "toggle_state": visible_toggle_state(
+                        snapshot, int(button.get("row", 0)), int(button.get("column", 0)),
+                    )},
                 )
-            if scenario is None:
-                scenario, unavailable_reason = plan_feature_scenario(corpus)
+                # A grounded, high-confidence local model may cover a feature
+                # absent from deterministic rules. Other media requirements
+                # remain documented until a concrete fixture is available.
+                if intelligence.status == "ANALYZED" and intelligence.input_kind == "text" and intelligence.test_input:
+                    scenario = FeatureScenario(
+                        intelligence.feature_id or "model_inferred_feature",
+                        intelligence.test_input,
+                        intelligence.expected_observation,
+                        intelligence.purpose or "local model generated safe behavioural test",
+                    )
             if scenario is None:
                 counters["feature_skipped"] += 1
                 reason = unavailable_reason or intelligence.skip_reason or intelligence.error
