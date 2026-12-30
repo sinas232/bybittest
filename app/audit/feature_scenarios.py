@@ -36,7 +36,7 @@ _RULES: tuple[tuple[str, str, str, str, str], ...] = (
      "ویکی پایتون", "a Python encyclopaedia result or a documented service error", "جستجوی دانشنامه‌ای عمومی"),
     ("date_time", r"ساعت|تاریخ|تقویم|date|time",
      "ساعت", "current time/date information", "درخواست زمان جاری"),
-    ("font_style", r"فونت|بولد|ایتالیک|زیرخط|bold|italic|underline|font",
+    ("font_style", r"فونت|بولد|ایتالیک|زیرخط|خط.?خورده|کد|اسپویلر|ایموجی|bold|italic|underline|strike|codeall|spoiler|emoji|font",
      "Arox Feature Test", "a visibly formatted or transformed message", "متن ثابت برای بررسی قالب‌بندی"),
     ("auto_reaction", r"ری.?اکشن|واکنش خودکار|auto.?react|reaction",
      "Arox reaction fixture", "a Telegram reaction on the fixture message", "پیام ثابت برای بررسی واکنش خودکار"),

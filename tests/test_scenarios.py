@@ -22,6 +22,15 @@ def test_concretizes_documented_arguments_and_on_off_variants():
     assert plan_command(_command("Music TEXT"))[0].command_text == "Music Arox audit test"
 
 
+def test_calculator_and_on_toggle_get_behaviour_inputs():
+    calc = plan_command(_command("calc"))
+    assert [s.command_text for s in calc] == ["calc 2+2*3"]
+
+    bold = plan_command(_command("Boldall on", "فعال کردن بولد همه پیام‌ها"))
+    assert bold[0].command_text == "Boldall on"
+    assert any("font_style" in s.description for s in bold[1:])
+
+
 def test_detects_reply_media_contexts():
     assert plan_command(_command("OcrFa", "خواندن متن فارسی از تصویر"))[0].reply_kind == "photo"
     assert plan_command(_command("stextfa", "تبدیل ویس به متن فارسی"))[0].reply_kind == "voice"

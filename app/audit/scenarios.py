@@ -53,6 +53,12 @@ def _concrete_variants(syntax: str) -> list[str]:
         replacements = {
             r"<query>": "Imagine Dragons Believer",
             r"<text>": "Arox audit test",
+            r"<name>": "audit-item",
+            r"<num>": "1",
+            r"<id>": "1",
+            r"<time>": "1",
+            r"<address>": "8.8.8.8",
+            r"<code>": "404",
             r"\bTEXT\b": "Arox audit test",
             r"\bQUERY\b": "Imagine Dragons Believer",
             r"\bNUM\b": "1",
@@ -103,13 +109,35 @@ def plan_command(command) -> list[CommandScenario]:
         reply_kind = "text"
 
     variants = _concrete_variants(syntax)
-    if syntax.casefold() == "setreaction":
+    folded = syntax.casefold()
+    if folded == "setreaction":
         variants = ["setreaction ❤️"]
-    return [CommandScenario(
+    elif folded in {"calc", "calculator", "ماشین حساب"}:
+        variants = [f"{syntax} 2+2*3"]
+
+    planned = [CommandScenario(
         command_text=value,
         reply_kind=reply_kind,
         description=(f"reply to {reply_kind} fixture" if reply_kind else "plain command with concrete sample arguments"),
     ) for value in variants]
+
+    # Enabling a feature is not proof that it works. Follow a documented `on`
+    # activation with a harmless real input tailored to that capability.
+    if any(re.search(r"(?:^|\s)on$", value, re.I) for value in variants):
+        from app.audit.feature_scenarios import plan_feature_scenario
+        feature, _reason = plan_feature_scenario(corpus)
+        if feature:
+            test_input = feature.input_text
+            if feature.feature_id in {"font_style", "text_transform", "auto_reaction", "auto_reply"}:
+                test_input = f"{test_input} — {feature.feature_id}"
+            planned.append(CommandScenario(
+                command_text=test_input,
+                description=(
+                    f"post-activation behaviour test for {feature.feature_id}; "
+                    f"expected: {feature.expected}"
+                ),
+            ))
+    return planned
 
 
 class FixtureManager:
