@@ -197,6 +197,32 @@ def cmd_full_audit(args) -> int:
     async def command_progress(done, total, result):
         print(f"[command {done}/{total}] {result.command_text}: {result.status}")
 
+    async def menu_progress(states, edges, label):
+        print(f"[menu states={states} edges={edges}] {label}")
+
+    async def crawl_roots(service, roots, phase):
+        print(f"🌳 {phase} menu roots: {len(roots)}")
+        completed = set()
+        for index, root in enumerate(roots, 1):
+            print(f"\n[{phase} root {index}/{len(roots)}] {root}")
+            try:
+                result = await service.crawl_menus(
+                    root, max_depth=args.max_depth,
+                    max_states=args.max_states_per_root,
+                    progress=menu_progress,
+                )
+                completed.add(root)
+                print(
+                    f"✅ menu #{result.run_id}: states={result.states} edges={result.edges} "
+                    f"feature_verified={result.feature_verified} "
+                    f"feature_no_response={result.feature_no_response} "
+                    f"feature_skipped={result.feature_skipped} "
+                    f"back={result.back_restores} replay={result.replay_fallbacks}"
+                )
+            except Exception as exc:
+                print(f"⚠️ root {root}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return completed
+
     async def work():
         async with AuditService() as service:
             if not args.skip_channel_scan:
@@ -205,6 +231,12 @@ def cmd_full_audit(args) -> int:
                 )
                 print(f"✅ channel scan #{scan_id}")
 
+            # Crawl branded roots BEFORE hundreds of catalogue probes. This
+            # preserves menus and verifies enabled features before settings,
+            # cooldowns, or command traffic can alter their state.
+            explicit_roots = list(dict.fromkeys(args.root or ["پنل", "راهنما"]))
+            crawled = await crawl_roots(service, explicit_roots, "initial")
+
             catalogue_run = await service.run_catalogue(
                 approve_state_changing=args.approve_state_changing,
                 include_unknown=args.include_unknown,
@@ -212,11 +244,11 @@ def cmd_full_audit(args) -> int:
             )
             print(f"✅ catalogue audit #{catalogue_run}")
 
-            # Every command response that exposed a keyboard becomes a menu
-            # root automatically. Explicit roots cover branded entry points.
+            # Every command response that exposed a keyboard becomes an
+            # additional root. Explicit roots were already crawled first.
             from sqlalchemy import select
             from app.database.base import AuditProbe
-            roots = list(dict.fromkeys(args.root or ["پنل", "راهنما"]))
+            discovered = []
             with get_session() as db:
                 probes = list(db.execute(select(AuditProbe).where(
                     AuditProbe.run_id == catalogue_run,
@@ -227,23 +259,10 @@ def cmd_full_audit(args) -> int:
                 except Exception:
                     snapshots = []
                 if any((s.get("keyboard") or {}).get("buttons_total", 0) for s in snapshots):
-                    if probe.command_text and probe.command_text not in roots:
-                        roots.append(probe.command_text)
-
-            print(f"🌳 menu roots discovered: {len(roots)}")
-            for index, root in enumerate(roots, 1):
-                print(f"\n[root {index}/{len(roots)}] {root}")
-                try:
-                    result = await service.crawl_menus(
-                        root, max_depth=args.max_depth,
-                        max_states=args.max_states_per_root,
-                    )
-                    print(
-                        f"✅ menu #{result.run_id}: states={result.states} edges={result.edges} "
-                        f"back={result.back_restores} replay={result.replay_fallbacks}"
-                    )
-                except Exception as exc:
-                    print(f"⚠️ root {root}: {type(exc).__name__}: {exc}", file=sys.stderr)
+                    if probe.command_text and probe.command_text not in crawled and probe.command_text not in discovered:
+                        discovered.append(probe.command_text)
+            if discovered:
+                await crawl_roots(service, discovered, "discovered")
 
         from app.exports.exporter import export_zip
         print(f"✅ final package: {export_zip()}")

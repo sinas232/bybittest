@@ -177,13 +177,29 @@ class MenuCrawler:
         return None
 
     async def _start_root(self, peer, command: str):
-        sent = await self.client.send_message(peer, command)
-        initial = extract_message(sent)
-        result = await self._wait_state(
-            peer, int(sent.id), baseline=state_key(initial),
-            timeout=max(2.0, float(self.settings.menu_root_timeout)),
-        )
-        return (result[0], result[1]) if result else (sent, initial)
+        """Open a root with one evidence-preserving retry for slow/cooldown UIs."""
+        last = None
+        for attempt in range(1, 3):
+            sent = await self.client.send_message(peer, command)
+            initial = extract_message(sent)
+            result = await self._wait_state(
+                peer, int(sent.id), baseline=state_key(initial),
+                timeout=max(2.0, float(self.settings.menu_root_timeout)),
+            )
+            if result:
+                logger.info(
+                    "menu root %r observed on attempt %d: buttons=%d",
+                    command, attempt,
+                    int((result[1].get("keyboard") or {}).get("buttons_total", 0)),
+                )
+                return result[0], result[1]
+            if int((initial.get("keyboard") or {}).get("buttons_total", 0)):
+                return sent, initial
+            last = (sent, initial)
+            logger.warning("menu root %r had no response on attempt %d/2", command, attempt)
+            if attempt == 1:
+                await asyncio.sleep(0.75)
+        return last
 
     async def _click(self, peer, message, snapshot: dict, row: int, column: int):
         buttons = getattr(message, "buttons", None)
@@ -412,6 +428,10 @@ class MenuCrawler:
                 },
             }
             try:
+                logger.info(
+                    "FEATURE_TEST start feature=%s phase=%s input=%r expected=%s",
+                    scenario.feature_id, phase, scenario.input_text, scenario.expected,
+                )
                 result = await self.service.probe(
                     scenario.input_text,
                     safety_class="SAFE",
@@ -424,6 +444,11 @@ class MenuCrawler:
                     counters["feature_verified"] += 1
                 else:
                     counters["feature_no_response"] += 1
+                logger.info(
+                    "FEATURE_TEST result feature=%s probe=%s status=%s response=%r",
+                    scenario.feature_id, result.probe_id, result.status,
+                    (result.response_text or "")[:300],
+                )
                 return {
                     **payload,
                     "status": result.status,
