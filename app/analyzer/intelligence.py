@@ -172,11 +172,26 @@ class IntelligenceEngine:
         cache_key = json.dumps([observed_text, button, transition or {}], ensure_ascii=False, sort_keys=True, default=str)
         if cache_key in self._cache:
             return self._cache[cache_key]
+        started = time.monotonic()
+        logger.info(
+            "SEMANTIC_ANALYSIS start provider=%s model=%s chars=%d button=%r",
+            self.provider, self.model, len(observed_text), str(button.get("text", ""))[:120],
+        )
         try:
             raw = await self._ollama(self._prompt(observed_text, button, transition or {}))
             result = self._validate(raw, observed_text)
+            logger.info(
+                "SEMANTIC_ANALYSIS result model=%s status=%s feature=%s risk=%s "
+                "confidence=%.2f input_kind=%s elapsed=%.2fs skip=%r",
+                self.model, result.status, result.feature_id, result.risk,
+                result.confidence, result.input_kind,
+                time.monotonic() - started, result.skip_reason[:200],
+            )
         except Exception as exc:
-            logger.warning("local semantic analysis unavailable: %s", exc)
+            logger.warning(
+                "SEMANTIC_ANALYSIS unavailable model=%s elapsed=%.2fs error=%s",
+                self.model, time.monotonic() - started, exc,
+            )
             self._last_error = f"{type(exc).__name__}: {exc}"[:1000]
             self._unavailable_until = time.monotonic() + max(1.0, self.failure_cooldown)
             result = IntelligenceResult(

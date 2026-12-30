@@ -190,6 +190,29 @@ def cmd_audit_catalogue(args) -> int:
     return 0
 
 
+def cmd_semantic_check(_args) -> int:
+    """Run one visible end-to-end model analysis without Telegram traffic."""
+    from app.analyzer.intelligence import IntelligenceEngine
+
+    async def work():
+        settings = get_settings()
+        engine = IntelligenceEngine(settings)
+        print(
+            f"🧠 semantic check started: provider={engine.provider} model={engine.model}; "
+            "CPU inference may take a few minutes...",
+            flush=True,
+        )
+        result = await engine.analyze_feature(
+            "ماشین حساب با فعال بودن این گزینه تمام معادلات و محاسبات ریاضی را پاسخ می‌دهد",
+            {"row": 1, "column": 0, "text": "✅ ماشین حساب", "type": "callback", "style": "success"},
+            {"phase": "cli_semantic_check", "toggle_state": True},
+        )
+        print(json.dumps(result.as_dict(), ensure_ascii=False, indent=2), flush=True)
+        return result.status == "ANALYZED"
+
+    return 0 if _run_async(work()) else 1
+
+
 def cmd_full_audit(args) -> int:
     """Channel → every command → every discovered keyboard → final package."""
     from app.audit import AuditService
@@ -297,6 +320,7 @@ def main(argv=None):
     p = sub.add_parser("export", help="export reports")
     p.add_argument("format", nargs="?", default="zip", choices=["json", "html", "csv", "zip"])
     p = sub.add_parser("monitor", help="show live monitor snapshot")
+    p = sub.add_parser("semantic-check", help="run one visible end-to-end local model analysis")
     p = sub.add_parser("db-info", help="show database info")
     p = sub.add_parser("run", help="start the management bot")
     p = sub.add_parser("history-seed", help="seed the bundled historical reference (offline)")
@@ -340,6 +364,7 @@ def main(argv=None):
         "seed": cmd_seed,
         "export": cmd_export,
         "monitor": cmd_monitor,
+        "semantic-check": cmd_semantic_check,
         "db-info": cmd_db_info,
         "run": cmd_run,
         "history-seed": cmd_history_seed,
