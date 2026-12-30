@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     semantic_model_url: str = "http://127.0.0.1:11434"
     semantic_model_name: str = ""
     semantic_model_timeout: float = 90.0
+    semantic_model_keep_alive: str = "30m"
+    semantic_model_num_ctx: int = 8192
+    semantic_model_num_predict: int = 800
+    semantic_failure_cooldown: float = 60.0
     semantic_confidence_threshold: float = 0.70
     semantic_allow_remote_endpoint: bool = False
     # Optional operator-provided fixtures for reply-based commands.

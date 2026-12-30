@@ -47,3 +47,8 @@ def test_model_cannot_authorize_dangerous_or_ungrounded_test():
 def test_remote_model_endpoint_is_denied_by_default():
     engine = _engine(semantic_model_url="https://models.example.com")
     assert engine._endpoint_allowed() is False
+
+
+def test_loopback_ssh_tunnel_endpoint_is_allowed():
+    engine = _engine(semantic_model_url="http://127.0.0.1:11435")
+    assert engine._endpoint_allowed() is True

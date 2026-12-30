@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from dataclasses import asdict, dataclass, field
 from urllib.parse import urlparse
 
@@ -57,7 +58,13 @@ class IntelligenceEngine:
         self.url = str(getattr(settings, "semantic_model_url", "http://127.0.0.1:11434") or "")
         self.timeout = float(getattr(settings, "semantic_model_timeout", 90.0))
         self.threshold = float(getattr(settings, "semantic_confidence_threshold", 0.70))
+        self.keep_alive = str(getattr(settings, "semantic_model_keep_alive", "30m"))
+        self.num_ctx = int(getattr(settings, "semantic_model_num_ctx", 8192))
+        self.num_predict = int(getattr(settings, "semantic_model_num_predict", 800))
+        self.failure_cooldown = float(getattr(settings, "semantic_failure_cooldown", 60.0))
         self._cache: dict[str, IntelligenceResult] = {}
+        self._unavailable_until = 0.0
+        self._last_error = ""
 
     def _endpoint_allowed(self) -> bool:
         parsed = urlparse(self.url)
@@ -95,7 +102,11 @@ class IntelligenceEngine:
             "stream": False,
             "format": "json",
             "messages": [{"role": "user", "content": prompt}],
-            "options": {"temperature": 0.1, "top_p": 0.9},
+            "keep_alive": self.keep_alive,
+            "options": {
+                "temperature": 0.1, "top_p": 0.9,
+                "num_ctx": self.num_ctx, "num_predict": self.num_predict,
+            },
         }
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.post(endpoint, json=payload)
@@ -153,6 +164,11 @@ class IntelligenceEngine:
             return IntelligenceResult(status="UNAVAILABLE", error=f"unsupported provider: {self.provider}")
         if not self._endpoint_allowed():
             return IntelligenceResult(status="BLOCKED_REMOTE_ENDPOINT", error="remote model endpoint not allowed")
+        if time.monotonic() < self._unavailable_until:
+            return IntelligenceResult(
+                status="COOLDOWN", provider=self.provider, model=self.model,
+                error=self._last_error or "model endpoint temporarily unavailable",
+            )
         cache_key = json.dumps([observed_text, button, transition or {}], ensure_ascii=False, sort_keys=True, default=str)
         if cache_key in self._cache:
             return self._cache[cache_key]
@@ -161,9 +177,11 @@ class IntelligenceEngine:
             result = self._validate(raw, observed_text)
         except Exception as exc:
             logger.warning("local semantic analysis unavailable: %s", exc)
+            self._last_error = f"{type(exc).__name__}: {exc}"[:1000]
+            self._unavailable_until = time.monotonic() + max(1.0, self.failure_cooldown)
             result = IntelligenceResult(
                 status="UNAVAILABLE", provider=self.provider, model=self.model,
-                error=f"{type(exc).__name__}: {exc}"[:1000],
+                error=self._last_error,
             )
         self._cache[cache_key] = result
         return result
