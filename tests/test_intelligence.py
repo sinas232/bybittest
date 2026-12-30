@@ -32,6 +32,21 @@ def test_grounded_safe_model_scenario_is_accepted():
     assert result.test_input == "2+2*3"
 
 
+def test_executable_safe_test_clears_contradictory_skip_reason():
+    engine = _engine()
+    result = engine._validate({
+        "feature_id": "calculator", "feature_name": "Calculator",
+        "purpose": "calculate", "page_type": "menu",
+        "activation_state": "enabled", "risk": "safe", "confidence": 0.95,
+        "input_kind": "text", "test_input": "2+2*3",
+        "expected_observation": "8", "requires_context": [],
+        "evidence_quotes": ["ماشین حساب"],
+        "skip_reason": "No additional test needed",
+    }, "ماشین حساب")
+    assert result.test_input == "2+2*3"
+    assert result.skip_reason == ""
+
+
 def test_known_safe_feature_repairs_small_model_none_response():
     engine = _engine()
     result = engine._validate({

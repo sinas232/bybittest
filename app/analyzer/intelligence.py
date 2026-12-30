@@ -187,6 +187,10 @@ class IntelligenceEngine:
         expected = str(raw.get("expected_observation", ""))[:1500]
         if input_kind == "none":
             test_input = ""
+        elif risk == "safe" and test_input and not unsafe:
+            # An executable accepted test and a skip reason are contradictory.
+            # Preserve the test and clear the model's narrative hesitation.
+            skip = ""
 
         # Small models sometimes understand a known safe capability yet
         # incorrectly claim it cannot be tested. The deterministic planner is
