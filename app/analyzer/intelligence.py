@@ -119,8 +119,12 @@ class IntelligenceEngine:
             "page type, activation state, risk, confidence, input kind, test input, expected "
             "observation, required context, evidence quotes, and skip reason. risk must be safe, contextual, "
             "state_changing, destructive, payment, external, abusive, or unknown. input_kind must "
-            "be text/photo/video/audio/voice/document/sticker/none. For a safe feature, propose one "
-            "short deterministic harmless test. Never propose URLs, usernames, joining, inviting, "
+            "be text/photo/video/audio/voice/document/sticker/none. For every safe text-driven feature "
+            "you MUST propose one executable deterministic harmless test; do not say testing is impossible. "
+            "Examples: calculator => input_kind=text, test_input=2+2*3, expected result 8; translator => "
+            "test_input=Hello world; weather => test_input=هوا تهران. Use none only when a second account, "
+            "real membership event, unavailable media, payment, or dangerous action is genuinely required. "
+            "Never propose URLs, usernames, joining, inviting, "
             "payments, purchases, spam, flood, reports, attacks, permission changes, or personal "
             "data. If faithful unattended testing is impossible, set input_kind=none and explain "
             "skip_reason. confidence is 0..1. Every evidence quote must be copied verbatim from "
@@ -179,6 +183,27 @@ class IntelligenceEngine:
         if unsafe:
             skip = skip or f"hard safety policy rejected risk={risk or 'unknown'}"
             input_kind, test_input = "none", ""
+
+        expected = str(raw.get("expected_observation", ""))[:1500]
+        if input_kind == "none":
+            test_input = ""
+
+        # Small models sometimes understand a known safe capability yet
+        # incorrectly claim it cannot be tested. The deterministic planner is
+        # the authoritative execution layer: repair that omission without ever
+        # overriding a safety rejection, low confidence, or ungrounded output.
+        if (
+            risk == "safe" and confidence >= self.threshold
+            and (not quotes or grounded_quotes) and input_kind == "none"
+        ):
+            from app.audit.feature_scenarios import plan_feature_scenario
+            fallback, _ = plan_feature_scenario(observed_text)
+            if fallback:
+                input_kind = "text"
+                test_input = fallback.input_text
+                expected = fallback.expected
+                skip = ""
+
         return IntelligenceResult(
             status="ANALYZED",
             provider=self.provider,
@@ -190,7 +215,7 @@ class IntelligenceEngine:
             activation_state=str(raw.get("activation_state", "unknown"))[:80],
             risk=risk[:80], confidence=confidence, input_kind=input_kind,
             test_input=test_input,
-            expected_observation=str(raw.get("expected_observation", ""))[:1500],
+            expected_observation=expected,
             requires_context=[str(v)[:120] for v in (raw.get("requires_context") or [])[:20]],
             evidence_quotes=grounded_quotes,
             skip_reason=skip,
